@@ -3,18 +3,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 test('missing keys disable verification',async () => {
-  const service = captcha({TURNSTILE_SITEKEY:'public'})
+  const service = captcha({turnstile:'public'},{})
   assert.deepEqual(service.keys,{})
   await assert.rejects(service.verify('turnstile','token'),{status:400})
 })
 
 for (const method of ['hcaptcha','turnstile']) {
   test(`${method} siteverify: form, concurrent retry, errors and hostname`,async () => {
-    const prefix = method.toUpperCase()
-    const env = {CAPTCHA_HOSTNAME:'test.local',[prefix+'_SITEKEY']:'public',[prefix+'_SECRET']:'private'}
+    const settings = {hostname:'test.local',[method]:'public'}
     let response = {success:true,hostname:'test.local'}
     let calls = 0
-    const service = captcha(env,async (url,options) => {
+    const service = captcha(settings,{[method]:'private'},async (url,options) => {
       calls++
       assert.equal(url,method==='hcaptcha'?'https://api.hcaptcha.com/siteverify':'https://challenges.cloudflare.com/turnstile/v0/siteverify')
       assert.equal(options.method,'POST')

@@ -3,28 +3,32 @@ package main
 import (
 	"compress/gzip"
 	"encoding/csv"
-	"fmt"
+	"errors"
 	"io"
-	"log"
 	"net/http"
 	"net/netip"
 	"os"
+	"regexp"
 	"sort"
 )
 
+var countryCode = regexp.MustCompile(`^[A-Z]{2}$`)
+
 type ipRange struct {
-	first netip.Addr
-	last  netip.Addr
+	first, last netip.Addr
 }
 
 type regionPolicy struct {
 	restricted bool
-	local      string
 	proxy      netip.Prefix
 	ranges     []ipRange
 }
 
-func readMainlandRanges(input io.Reader) ([]ipRange, error) {
+func readRanges(input io.Reader, countries []string) ([]ipRange, error) {
+	allowed := make(map[string]bool)
+	for _, country := range countries {
+		allowed[country] = true
+	}
 	reader := csv.NewReader(input)
 	reader.FieldsPerRecord = 3
 	reader.ReuseRecord = true
@@ -37,29 +41,29 @@ func readMainlandRanges(input io.Reader) ([]ipRange, error) {
 		if err != nil {
 			return nil, err
 		}
-		if row[2] != "CN" {
+		if !allowed[row[2]] {
 			continue
 		}
 		first, firstErr := netip.ParseAddr(row[0])
 		last, lastErr := netip.ParseAddr(row[1])
-		if firstErr != nil || lastErr != nil || first.BitLen() != last.BitLen() || last.Less(first) {
-			return nil, fmt.Errorf("invalid CN address range: %v", row)
+		if firstErr != nil || lastErr != nil || first.BitLen() != last.BitLen() || last.Less(first) || first.Zone() != "" || last.Zone() != "" {
+			return nil, errors.New("invalid country address range")
 		}
 		ranges = append(ranges, ipRange{first, last})
 	}
 	if len(ranges) == 0 {
-		return nil, fmt.Errorf("no CN ranges found")
+		return nil, errors.New("no matching country ranges")
 	}
 	sort.Slice(ranges, func(left, right int) bool { return ranges[left].first.Less(ranges[right].first) })
 	for index := 1; index < len(ranges); index++ {
 		if !ranges[index-1].last.Less(ranges[index].first) {
-			return nil, fmt.Errorf("overlapping CN address ranges")
+			return nil, errors.New("overlapping address ranges")
 		}
 	}
 	return ranges, nil
 }
 
-func loadCountryDB(path string) ([]ipRange, error) {
+func loadCountryDB(path string, countries []string) ([]ipRange, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -70,30 +74,7 @@ func loadCountryDB(path string) ([]ipRange, error) {
 		return nil, err
 	}
 	defer reader.Close()
-	return readMainlandRanges(reader)
-}
-
-func configuredRegion() regionPolicy {
-	policy := regionPolicy{restricted: os.Getenv("NODE_CN_ONLY") != "false", local: os.Getenv("LOCAL_COUNTRY")}
-	if value := os.Getenv("NODE_TRUSTED_PROXY"); value != "" {
-		proxy, err := netip.ParsePrefix(value)
-		if err != nil || proxy.Bits() == 0 {
-			log.Fatal("NODE_TRUSTED_PROXY requires a non-default CIDR")
-		}
-		policy.proxy = proxy
-	}
-	if policy.restricted {
-		path := os.Getenv("NODE_COUNTRY_DB")
-		if path != "" || policy.local == "" || policy.proxy.IsValid() {
-			ranges, err := loadCountryDB(path)
-			if err != nil {
-				log.Printf("country database unavailable, denying unclassified downloads: %v", err)
-			} else {
-				policy.ranges = ranges
-			}
-		}
-	}
-	return policy
+	return readRanges(reader, countries)
 }
 
 func (policy regionPolicy) client(request *http.Request) (netip.Addr, bool) {
@@ -112,8 +93,6 @@ func (policy regionPolicy) client(request *http.Request) (netip.Addr, bool) {
 			return netip.Addr{}, false
 		}
 		addr = original.Unmap()
-	} else if addr.IsLoopback() && !policy.proxy.IsValid() && policy.local != "" {
-		return addr, !policy.restricted || policy.local == "CN"
 	}
 	if !policy.restricted {
 		return addr, true

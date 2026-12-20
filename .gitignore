@@ -2,9 +2,10 @@
 data/
 packages/
 *.exe
-/gateway
 /download-node
-.node.env
+dist/
+*.private.*
+*.backup.*
 *.log
 .wrangler/
 .dev.vars

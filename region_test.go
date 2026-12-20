@@ -10,11 +10,11 @@ import (
 
 func testPolicy(t *testing.T) regionPolicy {
 	t.Helper()
-	ranges, err := readMainlandRanges(strings.NewReader("2001:db8::1,2001:db8::4,CN\n192.0.2.0,192.0.2.255,CN\n198.51.100.0,198.51.100.255,US\n"))
+	ranges, err := readRanges(strings.NewReader("2001:db8::1,2001:db8::4,CN\n192.0.2.0,192.0.2.255,CN\n198.51.100.0,198.51.100.255,US\n"), []string{"CN"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return regionPolicy{restricted: true, local: "CN", ranges: ranges}
+	return regionPolicy{restricted: true, ranges: ranges}
 }
 
 func TestCountryGate(t *testing.T) {
@@ -57,9 +57,10 @@ func TestCountryGate(t *testing.T) {
 }
 
 func TestForbiddenBeforeTransfer(t *testing.T) {
-	previous := region
-	region = testPolicy(t)
-	t.Cleanup(func() { region = previous; links.Delete("valid") })
+	previous := standalone
+	standalone = &nodeService{}
+	standalone.runtime.Store(&runtimeState{region: testPolicy(t)})
+	t.Cleanup(func() { standalone = previous; links.Delete("valid") })
 	link := fresh()
 	links.Store("valid", link)
 	before := link.Snapshot
@@ -80,7 +81,7 @@ func TestRealCountryDB(t *testing.T) {
 	if path == "" {
 		t.Skip("optional DB-IP database not provided")
 	}
-	ranges, err := loadCountryDB(path)
+	ranges, err := loadCountryDB(path, []string{"CN"})
 	if err != nil {
 		t.Fatal(err)
 	}

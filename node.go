@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -25,63 +26,43 @@ var validDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type nodeService struct {
 	*nodeStore
-	center    string
-	id        string
-	token     string
-	client    *http.Client
-	packages  string
-	filesMu   sync.RWMutex
-	files     map[string]asset
-	confirmed []string
-}
-
-func option(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
-}
-
-func interval(key, fallback string) time.Duration {
-	duration, err := time.ParseDuration(option(key, fallback))
-	if err != nil || duration < 100*time.Millisecond {
-		log.Fatalf("invalid %s", key)
-	}
-	return duration
+	center     string
+	id         string
+	token      string
+	client     *http.Client
+	packages   string
+	filesMu    sync.RWMutex
+	files      map[string]asset
+	confirmed  []string
+	runtime    atomic.Pointer[runtimeState]
+	blocked    atomic.Bool
+	applyError string
+	syncFailed atomic.Bool
+	wake       [3]chan struct{}
 }
 
 func runNode() error {
-	if err := godotenv.Load(".node.env"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("cannot load .node.env")
+	values, err := godotenv.Read(".env")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("cannot load .env")
 	}
-	center := strings.TrimSuffix(os.Getenv("CENTER_URL"), "/")
+	option := func(key string) string {
+		if value, ok := os.LookupEnv(key); ok {
+			return value
+		}
+		return values[key]
+	}
+	center := strings.TrimSuffix(option("CENTER_URL"), "/")
 	endpoint, err := url.Parse(center)
 	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
 		endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return errors.New("CENTER_URL requires an HTTPS origin")
 	}
-	id, token := os.Getenv("NODE_ID"), os.Getenv("NODE_REGISTER_TOKEN")
-	if !regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`).MatchString(id) || len(token) < 32 {
-		return errors.New("invalid NODE_ID or NODE_REGISTER_TOKEN")
+	token := option("NODE_REGISTER_TOKEN")
+	if len(token) < 32 || token == "replace-with-generated-node-secret" {
+		return errors.New("invalid NODE_REGISTER_TOKEN")
 	}
-	if os.Getenv("LOCAL_COUNTRY") != "" {
-		return errors.New("LOCAL_COUNTRY is only for simulation")
-	}
-	region = configuredRegion()
-	if region.restricted && len(region.ranges) == 0 {
-		return errors.New("NODE_CN_ONLY requires NODE_COUNTRY_DB")
-	}
-	concurrency = 8
-	if os.Getenv("IP_CONCURRENCY") != "" {
-		concurrency = setting("IP_CONCURRENCY")
-		if concurrency < 0 {
-			return errors.New("negative IP_CONCURRENCY")
-		}
-	}
-	heartbeat := interval("HEARTBEAT_INTERVAL", "30s")
-	syncEvery := interval("SYNC_INTERVAL", "60s")
-	record := interval("RECORD_INTERVAL", "1s")
-	packages, data := option("PACKAGES", "packages"), option("NODE_DATA", "data")
+	packages, data := "packages", "data"
 	for _, dir := range []string{packages, data} {
 		if err = os.MkdirAll(dir, 0700); err != nil {
 			return err
@@ -92,23 +73,39 @@ func runNode() error {
 		return err
 	}
 	defer root.Close()
-	store, err := openNodeStore(filepath.Join(data, "node.sqlite"), center+"/"+id)
+	store, err := openNodeStore(filepath.Join(data, "node.sqlite"), center+"/")
 	if err != nil {
 		return err
 	}
 	defer store.db.Close()
 	standalone = &nodeService{
-		nodeStore: store, center: center, id: id, token: token, packages: packages,
+		nodeStore: store, center: center, token: token, packages: packages,
 		files: make(map[string]asset), confirmed: []string{},
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
 	}
-	listener, err := net.Listen("tcp", option("NODE_LISTEN", "127.0.0.1:8801"))
-	if err != nil {
-		return err
+	var listener net.Listener
+	var files []manifestFile
+	for {
+		files, err = standalone.bootstrap()
+		if err == nil {
+			listener, err = net.Listen("tcp", standalone.runtime.Load().Listen)
+			if err == nil {
+				break
+			}
+			standalone.notifyFailure("listen")
+			standalone.runtime.Store(nil)
+		}
+		log.Printf("bootstrap: %v; retry in 10s", err)
+		time.Sleep(10 * time.Second)
 	}
-	go checkpoints(record)
+	for index := range standalone.wake {
+		standalone.wake[index] = make(chan struct{}, 1)
+	}
+	record := func(state *runtimeState) int { return state.Record }
+	go standalone.repeat(0, record, checkpoints)
+	go standalone.repeat(1, record, standalone.report)
 	go func() {
 		links.Range(func(key, value any) bool {
 			link := value.(*Link)
@@ -117,32 +114,21 @@ func runNode() error {
 			}
 			return true
 		})
+		standalone.syncManifest(files)
+		standalone.repeat(2, func(state *runtimeState) int { return state.Sync }, standalone.syncFiles)
+	}()
+	go func() {
 		for {
-			err := standalone.call(context.Background(), "register", struct{}{}, nil)
-			if err == nil {
-				break
+			if err := standalone.heartbeat(); err != nil {
+				log.Print(err)
 			}
-			log.Print(err)
-			time.Sleep(heartbeat)
+			time.Sleep(time.Duration(standalone.runtime.Load().Heartbeat) * time.Second)
 		}
-		log.Printf("node %s registered", id)
-		go repeat(syncEvery, standalone.syncFiles)
-		go repeat(record, standalone.report)
-		repeat(heartbeat, standalone.heartbeat)
 	}()
 	server := &http.Server{Handler: http.HandlerFunc(download), ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-	log.Printf("node %s listening on %s", id, listener.Addr())
+	log.Printf("node %s listening on %s", standalone.id, listener.Addr())
 	return server.Serve(listener)
-}
-
-func repeat(period time.Duration, action func() error) {
-	for {
-		if err := action(); err != nil {
-			log.Print(err)
-		}
-		time.Sleep(period)
-	}
 }
 
 type centerError struct {
@@ -164,7 +150,9 @@ func (node *nodeService) call(ctx context.Context, op string, body, output any) 
 		return err
 	}
 	request.Header.Set("Authorization", "Bearer "+node.token)
-	request.Header.Set("X-Node-ID", node.id)
+	if node.id != "" {
+		request.Header.Set("X-Node-ID", node.id)
+	}
 	request.Header.Set("X-Node-Instance", node.instance)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := node.client.Do(request)
@@ -183,6 +171,11 @@ func (node *nodeService) call(ctx context.Context, op string, body, output any) 
 
 func (node *nodeService) install(item grant) error {
 	file, ok := node.ready(item.SHA256)
+	if !ok && validDigest.MatchString(item.SHA256) && item.Deadline > time.Now().UnixMilli() {
+		if err := node.syncAsset(item.SHA256, ""); err == nil {
+			file, ok = node.ready(item.SHA256)
+		}
+	}
 	if !ok || file.Size != item.Size {
 		if item.Deadline > time.Now().UnixMilli() {
 			return errors.New("package not ready")
@@ -209,6 +202,14 @@ func (node *nodeService) claim(ctx context.Context, id string) int {
 }
 
 func (node *nodeService) heartbeat() error {
+	changed, err := node.exchange(true)
+	if err == nil && changed {
+		_, err = node.exchange(false)
+	}
+	return err
+}
+
+func (node *nodeService) exchange(apply bool) (bool, error) {
 	node.filesMu.RLock()
 	files := make([]asset, 0, len(node.files))
 	for _, file := range node.files {
@@ -217,12 +218,28 @@ func (node *nodeService) heartbeat() error {
 		}
 	}
 	node.filesMu.RUnlock()
-	var result struct{ Grants []grant }
-	err := node.call(context.Background(), "heartbeat", map[string]any{"files": files, "confirmed": node.confirmed}, &result)
+	var result struct {
+		Grants []grant
+		Config *runtimeConfig
+	}
+	current := node.runtime.Load()
+	status := node.applyError
+	if status == "" && node.syncFailed.Load() {
+		status = "sync"
+	}
+	err := node.call(context.Background(), "heartbeat", map[string]any{"files": files, "confirmed": node.confirmed,
+		"applied": current.Version, "restart": current.restart, "error": status}, &result)
 	if err != nil {
-		return err
+		return false, err
 	}
 	node.confirmed = []string{}
+	if apply && result.Config != nil {
+		if err := node.apply(*result.Config); err != nil {
+			node.blocked.Store(true)
+			node.applyError = err.Error()
+			log.Print(err)
+		}
+	}
 	for _, item := range result.Grants {
 		if err := node.install(item); err != nil {
 			log.Print(err)
@@ -230,7 +247,7 @@ func (node *nodeService) heartbeat() error {
 		}
 		node.confirmed = append(node.confirmed, item.ID)
 	}
-	return nil
+	return result.Config != nil, nil
 }
 
 func (node *nodeService) report() error {

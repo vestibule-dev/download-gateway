@@ -1,150 +1,37 @@
 package main
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
 	"log"
 	"mime"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
-type command struct {
-	Snapshot
-	Op       string
-	File     string
-	Version  string
-	Size     int64
-	Modified int64
-	Seq      uint64
-	OK       bool
-}
-
 var links sync.Map
-var receipts sync.Map
-var serial atomic.Uint64
-var output = json.NewEncoder(os.Stdout)
 var root *os.Root
-var concurrency int
-var region regionPolicy
 var ipMu sync.Mutex
 var perIP = make(map[string]int)
 var standalone *nodeService
 
-func save(state Snapshot) error {
-	seq := serial.Add(1)
-	receipt := make(chan bool, 1)
-	receipts.Store(seq, receipt)
-	defer receipts.Delete(seq)
-	err := send(map[string]any{"op": "save", "seq": seq, "state": state})
-	if err != nil {
-		return err
-	}
-	select {
-	case ok := <-receipt:
-		if ok {
-			return nil
-		}
-	case <-time.After(10 * time.Second):
-	}
-	return fmt.Errorf("checkpoint failed")
-}
-
-var outputMu sync.Mutex
-
-func send(message any) error {
-	outputMu.Lock()
-	defer outputMu.Unlock()
-	return output.Encode(message)
-}
-
-func setting(key string) int {
-	value, err := strconv.Atoi(os.Getenv(key))
-	if err != nil {
-		log.Fatal(err)
-	}
-	return value
-}
-
 func main() {
-	if os.Getenv("NODE_SIMULATION") != "1" {
-		log.Fatal(runNode())
-	}
-	var err error
-	root, err = os.OpenRoot(os.Getenv("PACKAGES"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	concurrency = setting("IP_CONCURRENCY")
-	region = configuredRegion()
-	idle := int64(setting("IDLE_MS"))
-	listener, err := net.Listen("tcp4", "127.0.0.1:"+os.Getenv("NODE_PORT"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	server := &http.Server{Handler: http.HandlerFunc(download), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-	go func() { log.Fatal(server.Serve(listener)) }()
-	go checkpoints(time.Duration(setting("INTERVAL_MS")) * time.Millisecond)
-	send(map[string]string{"op": "ready"})
-	input := bufio.NewScanner(os.Stdin)
-	for input.Scan() {
-		var msg command
-		if err := json.Unmarshal(input.Bytes(), &msg); err != nil {
-			log.Fatal(err)
-		}
-		switch msg.Op {
-		case "add":
-			link := &Link{Snapshot: msg.Snapshot, File: msg.File, Version: msg.Version, Modified: msg.Modified, Size: msg.Size, idle: idle, save: save}
-			links.LoadOrStore(link.ID, link)
-			send(map[string]any{"op": "added", "id": link.ID})
-		case "drop":
-			links.Delete(msg.ID)
-		case "inspect":
-			go inspect(msg.ID)
-		case "ack":
-			if pending, ok := receipts.Load(msg.Seq); ok {
-				pending.(chan bool) <- msg.OK
-			}
-		case "stats":
-			var mem runtime.MemStats
-			runtime.ReadMemStats(&mem)
-			send(map[string]any{"op": "stats", "heap": mem.HeapAlloc, "sys": mem.Sys, "routines": runtime.NumGoroutine()})
-		}
-	}
+	log.Fatal(runNode())
 }
 
-func checkpoints(interval time.Duration) {
-	for range time.Tick(interval) {
-		links.Range(func(key, value any) bool {
-			link := value.(*Link)
-			if err := link.checkpoint(time.Now().UnixMilli()); err != nil {
-				log.Print(err)
-			}
-			return true
-		})
-	}
-}
-
-func inspect(id string) {
-	var remaining int64
-	if value, ok := links.Load(id); ok {
+func checkpoints() error {
+	links.Range(func(key, value any) bool {
 		link := value.(*Link)
-		link.Lock()
-		if !link.expired(time.Now().UnixMilli()) {
-			remaining = link.remaining()
+		if err := link.checkpoint(time.Now().UnixMilli()); err != nil {
+			log.Print(err)
 		}
-		link.Unlock()
-	}
-	send(map[string]any{"op": "remaining", "id": id, "remaining": remaining})
+		return true
+	})
+	return nil
 }
 
 type meteredResponse struct {
@@ -166,7 +53,7 @@ func (response *meteredResponse) Write(data []byte) (int, error) {
 	return response.stream.Write(data)
 }
 
-func acquire(ip string) bool {
+func acquire(ip string, concurrency int) bool {
 	ipMu.Lock()
 	defer ipMu.Unlock()
 	if perIP[ip] >= concurrency {
@@ -188,7 +75,12 @@ func release(ip string) {
 func download(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "private, no-store")
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	client, allowed := region.client(request)
+	current := standalone.runtime.Load()
+	if current == nil || standalone.blocked.Load() {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	client, allowed := current.region.client(request)
 	if !allowed {
 		writer.WriteHeader(http.StatusForbidden)
 		return
@@ -202,16 +94,14 @@ func download(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(404)
 		return
 	}
-	if concurrency > 0 && (request.Method == "GET" || standalone != nil) {
-		ip := client.String()
-		if !acquire(ip) {
-			writer.WriteHeader(429)
-			return
-		}
-		defer release(ip)
+	ip := client.String()
+	if !acquire(ip, current.Concurrency) {
+		writer.WriteHeader(429)
+		return
 	}
+	defer release(ip)
 	value, ok := links.Load(id)
-	if !ok && standalone != nil && validDigest.MatchString(id) {
+	if !ok && validDigest.MatchString(id) {
 		status := standalone.claim(request.Context(), id)
 		if status != 200 {
 			writer.WriteHeader(status)
@@ -221,6 +111,10 @@ func download(writer http.ResponseWriter, request *http.Request) {
 	}
 	if !ok {
 		writer.WriteHeader(404)
+		return
+	}
+	if standalone.blocked.Load() || current != standalone.runtime.Load() {
+		writer.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	link := value.(*Link)
@@ -236,12 +130,10 @@ func download(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(429)
 		return
 	}
-	if standalone != nil {
-		asset, verified := standalone.ready(link.Version)
-		if !verified || asset.Size != link.Size {
-			writer.WriteHeader(503)
-			return
-		}
+	asset, verified := standalone.ready(link.Version)
+	if !verified || asset.Size != link.Size {
+		writer.WriteHeader(503)
+		return
 	}
 	file, err := root.Open(link.File)
 	if err != nil {

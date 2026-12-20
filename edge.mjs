@@ -1,16 +1,25 @@
 import { releaseRoute } from './releases.mjs'
-import { boundMirrors } from './mirrors.mjs'
-import { adminRoute, expirePending, failure, gateway, nodeRoute, reply } from './authorization.mjs'
+import { adminRoute } from './admin.mjs'
+import { expirePending, failure, nodeRoute, reply } from './authorization.mjs'
+import { audit } from './config.mjs'
 export { Authority } from './authorization.mjs'
 
 export default {
   async scheduled(event,env) {
     await expirePending(env)
+    await env.DB.batch(['admin_sessions','login_limits'].map(table =>
+      env.DB.prepare(`DELETE FROM ${table} WHERE expires<=?`).bind(Date.now())))
   },
   async fetch(request,env) {
     try {
       return await route(request,env)
-    } catch (error) { return failure(error) }
+    } catch (error) {
+      if (!error.status || error.status>=500) {
+        const area = new URL(request.url).pathname.split('/')[2]
+        try { await audit(env.DB,'服务异常',['admin','node','public'].includes(area)?area:'下载').run() } catch {}
+      }
+      return failure(error)
+    }
   }
 }
 
@@ -32,8 +41,15 @@ async function route(request,env) {
       }
     }
     if (path.startsWith('/api/node/')) return nodeRoute(request,env,path.slice('/api/node/'.length))
-    if (['/api/admin/status','/api/admin/nodes'].includes(path)) return adminRoute(request,env,path)
-    if (path==='/admin' || path==='/admin.mjs') return env.ASSETS.fetch(request)
+    if (path.startsWith('/api/admin/')) return adminRoute(request,env,path.slice('/api/admin/'.length))
+    if (['/admin','/admin.mjs','/admin.css'].includes(path)) {
+      const asset = await env.ASSETS.fetch(request)
+      const response = new Response(asset.body,asset)
+      response.headers.set('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+      response.headers.set('Cache-Control','no-store')
+      response.headers.set('Referrer-Policy','no-referrer')
+      return response
+    }
     if (['/','/index.html','/download/'].includes(url.pathname)) {
       url.pathname = '/download'
       return Response.redirect(url.href,302)
@@ -43,8 +59,7 @@ async function route(request,env) {
       if (!asset.ok) throw Error('下载页不可用')
       return asset.body
     }
-    const mirror = env.AUTHORITY ? gateway(env) : boundMirrors(env.MIRROR_SERVICE)
-    const response = await releaseRoute(request,env,page,mirror)
+    const response = await releaseRoute(request,env,page)
     if (response) return response
     if (url.pathname.startsWith('/api/')) return new Response(null,{status:404})
     if (['/download.mjs','/platform.mjs'].includes(url.pathname)) return env.ASSETS.fetch(request)

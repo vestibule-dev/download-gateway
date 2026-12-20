@@ -93,7 +93,7 @@ async function start() {
   const response = await fetch(`/api/releases?${query}`)
   data = await response.json()
   if (!response.ok) throw Error(data.error)
-  element('product').textContent = `${data.product} 下载中心`
+  element('product').textContent = `${data.name} 下载中心`
   if (!data.rows.length) {notice.textContent='该产品暂未发布安装包。';return}
   let hints = {}
   try {

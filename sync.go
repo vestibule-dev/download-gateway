@@ -136,17 +136,26 @@ func (node *nodeService) syncAsset(digest, source string) error {
 	return nil
 }
 
+type manifestFile struct{ SHA256, URL string }
+
 func (node *nodeService) syncFiles() error {
 	var manifest struct {
-		Files []struct{ SHA256, URL string }
+		Files []manifestFile
 	}
 	if err := node.call(context.Background(), "manifest", struct{}{}, &manifest); err != nil {
 		return err
 	}
-	for _, entry := range manifest.Files {
+	node.syncManifest(manifest.Files)
+	return nil
+}
+
+func (node *nodeService) syncManifest(files []manifestFile) {
+	failed := false
+	for _, entry := range files {
 		if err := node.syncAsset(entry.SHA256, entry.URL); err != nil {
 			log.Printf("sync %s: %v", entry.SHA256, err)
+			failed = true
 		}
 	}
-	return nil
+	node.syncFailed.Store(failed)
 }
