@@ -76,12 +76,16 @@ NODE_REGISTER_TOKEN=后台生成的节点专属密钥
 EOF
 ```
 
-若启用地区限制，确认 `data/country.csv.gz` 已存在（Release 包通常已附带），并设置权限：
+若启用地区限制，确认 `data/country.csv.gz` 已存在（Release 包通常已附带），创建专用的非 root 系统用户 `installer-gateway` 并收紧文件权限：
 
 ```sh
-ls -la /opt/installer-gateway/download-node/data/
-sudo chmod 600 /opt/installer-gateway/download-node/.env
-sudo chmod +x /opt/installer-gateway/download-node/download-node
+sudo ls -la /opt/installer-gateway/download-node/data/
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin installer-gateway
+sudo chown -R root:installer-gateway /opt/installer-gateway/download-node
+sudo chmod 750 /opt/installer-gateway/download-node /opt/installer-gateway/download-node/download-node
+sudo chmod 640 /opt/installer-gateway/download-node/.env
+sudo chown -R installer-gateway:installer-gateway /opt/installer-gateway/download-node/data /opt/installer-gateway/download-node/packages
+sudo chmod 700 /opt/installer-gateway/download-node/data /opt/installer-gateway/download-node/packages
 ```
 
 写入 systemd 服务文件 `/etc/systemd/system/download-node.service`：
@@ -95,11 +99,14 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=installer-gateway
+Group=installer-gateway
 WorkingDirectory=/opt/installer-gateway/download-node
 ExecStart=/opt/installer-gateway/download-node/download-node
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
+NoNewPrivileges=true
 
 [Install]
 WantedBy=multi-user.target
