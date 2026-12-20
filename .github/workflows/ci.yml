@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server & Smoke Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: node/go.mod
+          cache-dependency-path: node/go.sum
+
+      - name: Run server unit tests
+        run: node --test
+
+      - name: Install temporary CI tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-tools"
+          npm install --prefix "$RUNNER_TEMP/ci-tools" --no-save --no-package-lock \
+            miniflare@4.20260730.0 esbuild@0.28.2 wrangler@4.176.0
+
+      - name: Dry-run Wrangler deployment
+        run: |
+          "$RUNNER_TEMP/ci-tools/node_modules/.bin/wrangler" deploy --dry-run \
+            -c server/wrangler.example.toml \
+            --outdir "$RUNNER_TEMP/wrangler-out"
+
+      - name: Run smoke tests (workerd + D1 + DO + Go nodes)
+        env:
+          NODE_PATH: ${{ runner.temp }}/ci-tools/node_modules
+        run: |
+          node tests/cloud-smoke.cjs
+          node tests/cloud-smoke.cjs --migration
+
+  node:
+    name: Go Node Tests & Cross-Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: node
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: node/go.mod
+          cache-dependency-path: node/go.sum
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Verify cross-platform builds
+        run: |
+          mkdir -p "$RUNNER_TEMP/node-build"
+          for target in linux/amd64 linux/arm64 windows/amd64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [ "$os" = "windows" ]; then ext=".exe"; fi
+            echo "Building ${os}/${arch}..."
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/node-build/download-node-${os}-${arch}${ext}" .
+          done
