@@ -13,6 +13,23 @@ NODE_CN_ONLY = "true"
 NODE_REGIONS = ""
 DEFAULT_PRODUCT = "client"
 GITHUB_REPOSITORY = "owner/repository"
+IP_LIMIT = "true"
+NODE_ORIGINS = '{"jp-01":"https://jp-01.example.com"}'
+NODE_TIMEOUT_SECONDS = "90"
+TURNSTILE_SITEKEY = ""
+HCAPTCHA_SITEKEY = ""
+CAPTCHA_HOSTNAME = "download.example.com"
+
+[[durable_objects.bindings]]
+name = "AUTHORITY"
+class_name = "Authority"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Authority"]
+
+[triggers]
+crons = ["*/5 * * * *"]
 
 [[d1_databases]]
 binding = "DB"

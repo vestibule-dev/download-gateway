@@ -26,6 +26,7 @@ type Link struct {
 	sync.Mutex
 	Snapshot
 	File     string
+	Filename string
 	Version  string
 	Modified int64
 	Size     int64

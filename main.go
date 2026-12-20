@@ -38,6 +38,7 @@ var concurrency int
 var region regionPolicy
 var ipMu sync.Mutex
 var perIP = make(map[string]int)
+var standalone *nodeService
 
 func save(state Snapshot) error {
 	seq := serial.Add(1)
@@ -75,6 +76,9 @@ func setting(key string) int {
 }
 
 func main() {
+	if os.Getenv("NODE_SIMULATION") != "1" {
+		log.Fatal(runNode())
+	}
 	var err error
 	root, err = os.OpenRoot(os.Getenv("PACKAGES"))
 	if err != nil {
@@ -89,17 +93,7 @@ func main() {
 	}
 	server := &http.Server{Handler: http.HandlerFunc(download), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	go func() { log.Fatal(server.Serve(listener)) }()
-	go func() {
-		for range time.Tick(time.Duration(setting("INTERVAL_MS")) * time.Millisecond) {
-			links.Range(func(key, value any) bool {
-				link := value.(*Link)
-				if err := link.checkpoint(time.Now().UnixMilli()); err != nil {
-					log.Print(err)
-				}
-				return true
-			})
-		}
-	}()
+	go checkpoints(time.Duration(setting("INTERVAL_MS")) * time.Millisecond)
 	send(map[string]string{"op": "ready"})
 	input := bufio.NewScanner(os.Stdin)
 	for input.Scan() {
@@ -125,6 +119,18 @@ func main() {
 			runtime.ReadMemStats(&mem)
 			send(map[string]any{"op": "stats", "heap": mem.HeapAlloc, "sys": mem.Sys, "routines": runtime.NumGoroutine()})
 		}
+	}
+}
+
+func checkpoints(interval time.Duration) {
+	for range time.Tick(interval) {
+		links.Range(func(key, value any) bool {
+			link := value.(*Link)
+			if err := link.checkpoint(time.Now().UnixMilli()); err != nil {
+				log.Print(err)
+			}
+			return true
+		})
 	}
 }
 
@@ -192,8 +198,28 @@ func download(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	id, found := strings.CutPrefix(request.URL.Path, "/d/")
+	if !found {
+		writer.WriteHeader(404)
+		return
+	}
+	if concurrency > 0 && (request.Method == "GET" || standalone != nil) {
+		ip := client.String()
+		if !acquire(ip) {
+			writer.WriteHeader(429)
+			return
+		}
+		defer release(ip)
+	}
 	value, ok := links.Load(id)
-	if !found || !ok {
+	if !ok && standalone != nil && validDigest.MatchString(id) {
+		status := standalone.claim(request.Context(), id)
+		if status != 200 {
+			writer.WriteHeader(status)
+			return
+		}
+		value, ok = links.Load(id)
+	}
+	if !ok {
 		writer.WriteHeader(404)
 		return
 	}
@@ -210,13 +236,12 @@ func download(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(429)
 		return
 	}
-	if concurrency > 0 && request.Method == "GET" {
-		ip := client.String()
-		if !acquire(ip) {
-			writer.WriteHeader(429)
+	if standalone != nil {
+		asset, verified := standalone.ready(link.Version)
+		if !verified || asset.Size != link.Size {
+			writer.WriteHeader(503)
 			return
 		}
-		defer release(ip)
 	}
 	file, err := root.Open(link.File)
 	if err != nil {
@@ -236,7 +261,11 @@ func download(writer http.ResponseWriter, request *http.Request) {
 	}
 	writer.Header().Set("ETag", strconv.Quote(link.Version))
 	writer.Header().Set("Content-Type", "application/octet-stream")
-	writer.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(link.File)}))
+	filename := link.Filename
+	if filename == "" {
+		filename = filepath.Base(link.File)
+	}
+	writer.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	writer.Header().Set("X-Remaining-Bytes", strconv.FormatInt(remaining, 10))
 	response := &meteredResponse{ResponseWriter: writer, stream: transfer{link: link, out: writer}}
 	defer func() {

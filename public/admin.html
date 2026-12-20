@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self';style-src 'unsafe-inline';object-src 'none';base-uri 'none';form-action 'none'">
+<title>下载管理 · 发布与节点</title>
+<style>
+:root{font:15px/1.6 system-ui,sans-serif;color:#132945;background:#f3f6fb}
+*{box-sizing:border-box}
+body{margin:4vh auto;padding:0 16px;max-width:1100px}
+header,form{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+header{justify-content:space-between;align-items:center}
+h1,h2{margin:0 0 12px}
+h2{font-size:19px}
+section{padding:22px;background:white;border:1px solid #dde4f1;border-radius:14px;margin:16px 0;overflow:auto}
+label{display:grid;gap:5px;flex:1;min-width:140px}
+.wide{flex-basis:100%}
+input,select,button{font:inherit;min-width:0;border:1px solid #cbd6e7;padding:8px 12px;background:white;border-radius:8px;color:inherit}
+button{cursor:pointer;background:#2055ce;border-color:#2055ce;color:white}
+button:disabled{opacity:.5}
+a{color:#2055ce}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{text-align:left;padding:10px 16px 10px 0;border-bottom:1px solid #e6ebf3}
+th,p{color:#546783;font-weight:400}
+td button{background:white;border-color:#cbd6e7;color:#2055ce;padding:4px 10px}
+output{color:#1749ab;overflow-wrap:anywhere}
+</style>
+<header><h1>下载管理</h1><a href="/download">下载页面 ↗</a></header>
+<section>
+  <form id="login">
+    <label>管理凭证<input id="token" type="password" autocomplete="off" required placeholder="仅在此页面使用，不保存到浏览器存储"></label>
+    <button>连接并刷新</button><button type="button" id="logout">退出</button>
+  </form>
+</section>
+<output id="notice" role="status">输入管理凭证以查看节点和发布记录。</output>
+<main hidden>
+  <section>
+    <h2>节点与累计流量</h2>
+    <table><thead><tr><th>节点</th><th>心跳</th><th>最后上报</th><th>库存</th><th>待领取 / 活跃 / 已结算</th><th>已传输</th><th>故障保留</th><th>新授权</th></tr></thead>
+    <tbody id="nodes"></tbody></table>
+    <p>停用后不再签发或领取新链接，节点上已激活的下载可继续传输和结算。</p>
+  </section>
+  <section>
+    <h2>登记 GitHub Release</h2>
+    <form id="publish">
+      <label>产品<input name="product" value="client" required></label>
+      <label>系统<select name="os"></select></label>
+      <label>架构<select name="arch"></select></label>
+      <label>版本<input name="version" placeholder="1.0.0" required></label>
+      <label class="wide">公开资产链接<input type="url" name="url" placeholder="https://github.com/owner/repository/releases/download/v1.0.0/client.exe" required></label>
+      <label class="wide">SHA-256（留空仅提供 GitHub 直链）<input name="sha256" pattern="[a-f0-9]{64}" placeholder="64 位小写十六进制摘要"></label>
+      <button>登记安装包</button>
+    </form>
+    <p>登记后不可替换链接或摘要；已有直链可用相同信息补交摘要。</p>
+  </section>
+  <section>
+    <h2>最近登记的 100 个安装包</h2>
+    <table><thead><tr><th>产品</th><th>系统</th><th>架构</th><th>版本</th><th>资产</th><th>SHA-256</th></tr></thead>
+    <tbody id="releases"></tbody></table>
+  </section>
+</main>
+<script type="module" src="/admin.mjs"></script>
+</html>

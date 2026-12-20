@@ -27,7 +27,7 @@ export class Worker {
   start() {
     const { packages, idle, interval, concurrency } = this.options
     this.child = spawn(resolve(process.platform === 'win32' ? 'gateway.exe' : 'gateway'), [], {
-      env: { SystemRoot: process.env.SystemRoot, PACKAGES: packages, NODE_PORT: this.port,
+      env: { SystemRoot: process.env.SystemRoot, NODE_SIMULATION:'1', PACKAGES: packages, NODE_PORT: this.port,
         NODE_CN_ONLY:process.env.NODE_CN_ONLY, NODE_COUNTRY_DB:process.env.NODE_COUNTRY_DB,
         LOCAL_COUNTRY:process.env.LOCAL_COUNTRY, NODE_TRUSTED_PROXY:process.env.NODE_TRUSTED_PROXY,
         IP_CONCURRENCY: concurrency, IDLE_MS: idle, INTERVAL_MS: interval },

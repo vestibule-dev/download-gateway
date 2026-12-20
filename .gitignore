@@ -3,6 +3,8 @@ data/
 packages/
 *.exe
 /gateway
+/download-node
+.node.env
 *.log
 .wrangler/
 .dev.vars

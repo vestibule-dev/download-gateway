@@ -61,16 +61,16 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8800/api/admin/releases' `
 
 发布时在正文添加 `sha256`（64 位小写十六进制），也可对同一资产补交一次。只使用 GitHub 下载时无需此字段。运行 `node sync.mjs client` 同步各平台有摘要的最新版。默认读本地中心；配置 `RELEASE_ORIGIN=https://你的发布中心域名` 可读取远端发布记录。按需手动运行或加入定时任务，不自动删除旧包。文件先下载至隐藏临时文件，校验无误才放入 `packages`。不要将校验过的文件原地改写。
 
-本地 `/download` 复用现有计量、限流和结算逻辑。模拟账号仅供本机调试。Cloudflare 未配置服务绑定时只提供发布、选版与 GitHub 直链；不要将本地模拟中心反代到公网。
+本地 `/download` 复用现有计量、限流和结算逻辑。模拟账号仅供本机调试。不要将本地模拟中心反代到公网。
 
-### 可选的云端镜像服务接口
+### 云端镜像授权
 
-`MIRROR_SERVICE` 是私有 Cloudflare Service Binding，不是浏览器传入的 URL。仓库已实现调用侧，未部署正式的注册、心跳及授权服务。对接后由该服务维护在线节点和已同步清单，并处理验证码、签发和额度：
+正式版默认使用同一 Worker 中的 `AUTHORITY` Durable Object 和 D1，节点自动拉取所有带摘要的已登记版本，不用运行 `sync.mjs`。部署和验收见 [正式部署指南](DEPLOY.md)。仅在没有 `AUTHORITY` 时兼容旧的 `MIRROR_SERVICE` 私有绑定：
 
 - `GET /catalog?product=client` 返回 `{"keys":{"turnstile":"公开站点密钥"},"available":{"文件摘要":["east"]}}`。只列出在线且已校验对应文件的节点。绑定缺失或目录不可用时隐藏镜像。
 - `POST /issue` 接收 `product,os,arch,version,sha256,node,method,token,country,ip`。后端仍须验证人机凭证、授权条件和节点状态。成功返回 `{"node":"east","url":"https://节点域名/d/授权编号"}`。不要将该接口直接对外开放。
 
-## Workers 或 Pages 二选一
+## 仅发布与 GitHub 直链：Workers 或 Pages 二选一
 
 1. 建立 D1 数据库，将 `releases.sql` 应用到数据库并绑定为 `DB`。配置 `GITHUB_REPOSITORY`、`DEFAULT_PRODUCT`；把 `RELEASE_ADMIN_TOKEN` 设为 Secret，未配置时发布接口关闭。
 2. Workers：需先安装并登录 Wrangler。可用 `wrangler d1 create download-releases` 创建库。复制 `wrangler.example.toml` 为 `wrangler.toml`，填写返回的 D1 ID 和实际仓库信息。执行 `wrangler d1 execute download-releases --remote --file=releases.sql`、`wrangler deploy`、`wrangler secret put RELEASE_ADMIN_TOKEN`。静态资源目录为 `public`。未设置 Secret 前不能发布安装包。

@@ -1,4 +1,4 @@
-import { check } from './ledger.mjs'
+import { check } from './check.mjs'
 
 const providers = new Map([
   ['hcaptcha','https://api.hcaptcha.com/siteverify'],

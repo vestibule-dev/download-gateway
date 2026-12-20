@@ -1,9 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomBytes } from 'node:crypto'
 
-export function check(condition, status, message, retry) {
-  if (!condition) throw Object.assign(new Error(message), { status, retry })
-}
+import { check } from './check.mjs'
+export { check }
 
 export function openStore(path) {
   const db = new DatabaseSync(path)
