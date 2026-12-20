@@ -1,6 +1,6 @@
 const { Miniflare } = require('miniflare')
 const { buildSync } = require('esbuild')
-const { readFileSync } = require('node:fs')
+const { readFileSync,mkdirSync } = require('node:fs')
 const { createHash } = require('node:crypto')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -19,9 +19,9 @@ const runtime = new Miniflare({
     d1Databases:['DB'],durableObjects:{AUTHORITY:{className:'Authority',useSQLite:true}},
     bindings:{RELEASE_ADMIN_TOKEN:'admin-test'},
     serviceBindings:{ASSETS:request => {
-      const path = new URL(request.url).pathname
-      const file = path==='/'?'index.html':path==='/admin'?'admin.html':path.slice(1)
-      assert.ok(['admin.html','admin.mjs','admin.css','index.html','download.mjs','platform.mjs'].includes(file))
+      const pathname = new URL(request.url).pathname
+      const file = pathname==='/'?'index.html':pathname==='/admin'?'admin.html':pathname.slice(1)
+      assert.ok(['admin.html','admin.mjs','admin.css','index.html','download.mjs','platform.mjs','challenges.mjs'].includes(file))
       const type = file.endsWith('mjs')?'text/javascript':file.endsWith('css')?'text/css':'text/html'
       return new Response(readFileSync(path.join(rootDir,'server/public',file)),{headers:{'Content-Type':type+';charset=utf-8'}})
     }},
@@ -29,7 +29,7 @@ const runtime = new Miniflare({
       if (request.url.startsWith('https://api.github.com/repos/')) {
         return Response.json([{tag_name:'v1.0.0',assets:[{name:'client.exe',browser_download_url:release.url,digest:'sha256:'+sha256}]}])
       }
-      assert.equal(request.url,'https://challenges.cloudflare.com/turnstile/v0/siteverify')
+      assert.ok(['https://challenges.cloudflare.com/turnstile/v0/siteverify','https://api.hcaptcha.com/siteverify'].includes(request.url))
       const data = new URLSearchParams(await request.text())
       assert.equal(data.get('secret'),'private-site-key')
       return Response.json({success:data.get('response')!=='invalid',hostname:'example.org'})
@@ -41,7 +41,7 @@ async function browsers(origin) {
   const { chromium } = require('playwright-core')
   const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'msedge',headless:true})
   try {
-    const page = await browser.newPage()
+    const page = await browser.newPage({extraHTTPHeaders:{'CF-Connecting-IP':'192.0.2.100'}})
     const errors = []
     page.on('pageerror',error => errors.push(error.message))
     page.setDefaultTimeout(6000)
@@ -80,18 +80,101 @@ async function browsers(origin) {
     await click('验证码配置')
     await input('turnstile','site')
     await input('turnstileSecret','private-site-key')
+    await input('hcaptcha','hcaptcha-site')
+    await input('hcaptchaSecret','private-site-key')
+    await page.locator('select[name="captchaPriority"]').selectOption('hcaptcha')
     await click('保存并下发')
-    await page.getByPlaceholder('已设置，留空保持不变').waitFor()
+    await page.getByPlaceholder('已设置，留空保持不变').first().waitFor()
+    assert.equal(await page.locator('select[name="captchaPriority"]').inputValue(),'hcaptcha')
+    const db = await runtime.getD1Database('DB')
+    const node = await db.prepare('SELECT node FROM node_config').first()
+    await db.prepare("UPDATE download_nodes SET instance=?,seen=?,inventory=? WHERE node=?")
+      .bind('a'.repeat(64),Date.now(),JSON.stringify([{sha256,size:7}]),node.node).run()
+    await db.prepare('UPDATE node_config SET applied=desired').run()
+    await db.prepare('INSERT INTO download_nodes(node,instance,seen,inventory) VALUES(?,?,?,?)')
+      .bind('backup','b'.repeat(64),Date.now(),JSON.stringify([{sha256,size:7}])).run()
+    await db.prepare('INSERT INTO node_config(node,name,origin,desired,applied) VALUES(?,?,?,?,?)')
+      .bind('backup','杭州备用节点','https://backup.example.org',1,1).run()
+    await db.prepare('INSERT INTO node_products(node,product) VALUES(?,?)').bind('backup','client').run()
     await click('展开导航')
     await click('操作日志')
     await page.getByText('登记版本').waitFor()
     await click('退出登录')
     await page.locator('#login').waitFor()
+    const scriptRequests = {turnstile:0,hcaptcha:0}
+    for (const method of Object.keys(scriptRequests)) {
+      const pattern = method==='turnstile'?'https://challenges.cloudflare.com/turnstile/v0/api.js?**':'https://js.hcaptcha.com/1/api.js?**'
+      await page.route(pattern,async route => {
+        scriptRequests[method]++
+        const callback = new URL(route.request().url()).searchParams.get('onload')
+        await route.fulfill({contentType:'application/javascript',body:`
+          window.testProofCounter = window.testProofCounter || 0
+          window.${method} = {
+            render(host,options) {
+              const button = document.createElement('button')
+              button.type = 'button'
+              button.textContent = '通过 ${method} 验证'
+              button.onclick = () => options.callback('${method}-browser-' + (++window.testProofCounter))
+              host.append(button)
+              return '${method}-widget'
+            },
+            reset() {}
+          }
+          window.${callback}()
+        `})
+      })
+    }
     await page.goto(origin+'/download?product=client&os=windows&arch=x64')
     await page.locator('#github').waitFor()
     assert.equal(await page.locator('#github').getAttribute('href'),release.url)
+    assert.equal(await page.locator('#node').inputValue(),'')
+    assert.deepEqual(await page.locator('#node option').allTextContents(),['随机节点 · 自动分配','杭州备用节点','日本东京 01'])
+    assert.equal(await page.locator('#provider').inputValue(),'hcaptcha')
+    await page.getByRole('button',{name:'通过 turnstile 验证',exact:true,includeHidden:true}).waitFor({state:'attached'})
+    assert.deepEqual(scriptRequests,{turnstile:1,hcaptcha:1})
+    await click('通过 hcaptcha 验证')
+    assert.equal(await page.locator('#issue').isEnabled(),true)
+    await page.locator('#provider').selectOption('turnstile')
+    await click('通过 turnstile 验证')
+    await page.locator('#provider').selectOption('hcaptcha')
+    assert.equal(await page.locator('#issue').isEnabled(),true)
+    assert.deepEqual(scriptRequests,{turnstile:1,hcaptcha:1})
+    const mirrorBox = await page.locator('#mirror').boundingBox()
+    const githubBox = await page.locator('#github').boundingBox()
+    assert.ok(mirrorBox.y<githubBox.y)
+    const issued = page.waitForResponse(response => response.url().includes('/api/public/issue'))
+    await click('验证并获取加速下载链接')
+    const issuedResponse = await issued
+    assert.equal(issuedResponse.status(),200,await issuedResponse.text())
+    await page.locator('#result a').waitFor()
+    assert.match(await page.locator('#result a').innerText(),/^立即下载 · (日本东京 01|杭州备用节点)$/)
+    assert.match(await page.locator('#result a').getAttribute('href'),/^https:\/\/(browser|backup)\.example\.org\/d\/[a-f0-9]{64}$/)
+    await page.locator('#node').selectOption('backup')
+    await click('通过 hcaptcha 验证')
+    await click('验证并获取加速下载链接')
+    await page.getByRole('link',{name:'立即下载 · 杭州备用节点',exact:true}).waitFor()
+    const previews = path.join(rootDir,'dist/preview')
+    mkdirSync(previews,{recursive:true})
+    await page.setViewportSize({width:1366,height:1000})
+    await page.screenshot({path:path.join(previews,'download-desktop.png'),fullPage:true})
+    for (const width of [390,320]) {
+      await page.setViewportSize({width,height:844})
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth))
+    }
+    await page.screenshot({path:path.join(previews,'download-mobile.png'),fullPage:true})
+    await db.prepare('UPDATE download_nodes SET enabled=0').run()
+    await page.reload()
+    await page.locator('#unavailable').waitFor()
+    assert.equal(await page.locator('#mirror').isHidden(),true)
+    assert.equal(await page.locator('#github').getAttribute('href'),release.url)
+    await db.prepare("UPDATE gateway_config SET secrets='{}'").run()
+    const previousRequests = {...scriptRequests}
+    await page.reload()
+    await page.locator('#unavailable').waitFor()
+    assert.equal(await page.locator('#provider option').count(),0)
+    assert.deepEqual(scriptRequests,previousRequests)
     assert.deepEqual(errors,[])
-    console.log('Desktop and mobile browser flows passed')
+    console.log('Desktop and mobile browser flows, node names, random default, captcha priority and preloading passed')
   } finally { await browser.close() }
 }
 
@@ -152,7 +235,8 @@ async function run() {
   for (let attempt=1;attempt<=9;attempt++) {
     assert.equal((await call('admin/session',{token:'wrong'},{Origin:endpoint})).status,attempt===9?429:403)
   }
-  await admin('settings',{settings:{regions:null,proxy:'',turnstile:'public',hostname:'example.org'},turnstileSecret:'private-site-key'})
+  await admin('settings',{settings:{regions:null,proxy:'',turnstile:'public',hcaptcha:'hcaptcha-public',hostname:'example.org'},
+    turnstileSecret:'private-site-key',hcaptchaSecret:'private-site-key'})
   assert.ok(!JSON.stringify(await admin('status')).includes('private-site-key'))
   assert.ok(!(await db.prepare('SELECT secrets FROM gateway_config').first()).secrets.includes('private-site-key'))
   assert.equal((await call('admin/settings',{settings:{ttl:500}},{...auth,'If-Match':'1'})).status,409)
@@ -164,7 +248,8 @@ async function run() {
   await admin('releases',{...release,product:'tools',url:release.url.replace('/client/','/tools/'),sha256:'b'.repeat(64)})
   const tokens = {}
   for (const node of ['east','west','third']) {
-    const {secret} = await admin('nodes',{node,name:node,origin:`https://${node}.example.org`,products:[node==='third'?'tools':'client']})
+    const {secret} = await admin('nodes',{node,name:{east:'华东加速',west:'西部加速',third:'日本加速'}[node],
+      origin:`https://${node}.example.org`,products:[node==='third'?'tools':'client']})
     tokens[node] = secret
     assert.equal((await db.prepare('SELECT digest FROM node_config WHERE node=?').bind(node).first()).digest,
       createHash('sha256').update(secret).digest('hex'))
@@ -196,6 +281,21 @@ async function run() {
   })
   await Promise.all(downloads)
   assert.equal((await admin('status')).totals.reduce((sum,row) => sum+row.used,0),42)
+  const catalog = (await (await call('releases')).json()).mirror
+  assert.deepEqual(Object.keys(catalog.keys),['turnstile','hcaptcha'])
+  assert.deepEqual(catalog.nodeNames,{east:'华东加速',west:'西部加速'})
+  const randomIssue = token => call('public/issue?os=windows&arch=x64&version=1.0.0',
+    {node:'',method:'turnstile',token},{'CF-Connecting-IP':'192.0.2.50'})
+  const randomResults = await Promise.all(Array.from({length:4},() => randomIssue('random-retry').then(async response => {
+    assert.equal(response.status,200)
+    return response.json()
+  })))
+  assert.ok(['east','west'].includes(randomResults[0].node))
+  assert.equal(randomResults[0].nodeName,catalog.nodeNames[randomResults[0].node])
+  for (const result of randomResults) assert.deepEqual(result,randomResults[0])
+  assert.deepEqual(await (await randomIssue('random-retry')).json(),randomResults[0])
+  await db.prepare('DELETE FROM download_grants WHERE client=?')
+    .bind(createHash('sha256').update('192.0.2.50').digest('hex')).run()
   const issue = (token,node='west') => call('public/issue?os=windows&arch=x64&version=1.0.0',{node,method:'turnstile',token})
   assert.equal((await issue('invalid')).status,403)
   const first = await (await issue('first')).json()

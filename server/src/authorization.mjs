@@ -25,22 +25,24 @@ export function failure(error) {
 
 export function gateway(env,config,country) {
   const {settings,revision} = config
-  let service
+  let service, available
   return {
     async catalog(rows) {
       service = captcha(settings,await unseal(env.RELEASE_ADMIN_TOKEN,config.secrets))
       const keys = service.keys
-      const available = Object.create(null)
-      if (!Object.keys(keys).length || !rows.length) return {keys,available}
+      available = Object.create(null)
+      const nodeNames = Object.create(null)
+      if (!Object.keys(keys).length || !rows.length) return {keys,available,nodeNames}
       const wanted = new Set(rows.map(row => row.sha256))
-      const {results} = await env.DB.prepare(`SELECT nodes.node,cfg.overrides,${assetHash} AS sha256 FROM ${inventory}
+      const {results} = await env.DB.prepare(`SELECT DISTINCT nodes.node,cfg.name,cfg.overrides,${assetHash} AS sha256 FROM ${inventory}
         WHERE ${eligible} ORDER BY nodes.node`).bind(Date.now()-settings.timeout*1000,rows[0].product).all()
-      for (const {node,sha256,overrides} of results) {
+      for (const {node,name,sha256,overrides} of results) {
         if (wanted.has(sha256) && allows(effective(settings,JSON.parse(overrides)).regions,country)) {
           (available[sha256] ??= []).push(node)
+          nodeNames[node] = name
         }
       }
-      return {keys,available}
+      return {keys,available,nodeNames}
     },
     async issue(request,row,{node,method,token}) {
       const ip = request.headers.get('CF-Connecting-IP')
@@ -51,7 +53,7 @@ export function gateway(env,config,country) {
       check(!/[\x00-\x1f\x7f/\\]/.test(filename),400,'无效文件名')
       const stub = env.AUTHORITY.get(env.AUTHORITY.idFromName(client))
       const issue = verified => stub.fetch('https://authority.internal/issue',{
-        method:'POST',body:JSON.stringify({client,proof,node,filename,row,verified,country,revision})
+        method:'POST',body:JSON.stringify({client,proof,node,candidates:available[row.sha256],filename,row,verified,country,revision})
       })
       const prior = await issue(false)
       if (prior.status!==204) return prior
@@ -76,17 +78,22 @@ export class Authority {
     } catch (error) { return failure(error) }
   }
 
-  async issue({client,proof,node,filename,row,verified,country,revision}) {
+  async issue({client,proof,node,candidates,filename,row,verified,country,revision}) {
     const db = this.env.DB
     const now = Date.now()
     const {product,os,arch,version,sha256} = row
     const config = await readConfig(db)
     const settings = config.settings
-    const entry = await db.prepare('SELECT origin,overrides FROM node_config WHERE node=? AND deleted IS NULL').bind(node).first()
+    const prior = await db.prepare('SELECT * FROM download_grants WHERE proof=?').bind(proof).first()
+    if (node==='') {
+      check(Array.isArray(candidates) && candidates.length>0,403,'暂无可用节点')
+      node = prior?.node ?? candidates[Math.floor(Math.random()*candidates.length)]
+      check(candidates.includes(node),409,'节点库存已变化，请重新验证')
+    }
+    const entry = await db.prepare('SELECT origin,name,overrides FROM node_config WHERE node=? AND deleted IS NULL').bind(node).first()
     check(config.revision===revision && entry && allows(effective(settings,JSON.parse(entry.overrides)).regions,country),
       409,'配置已变化，请刷新')
-    const link = id => reply({url:`${entry.origin}/d/${id}`,node})
-    const prior = await db.prepare('SELECT * FROM download_grants WHERE proof=?').bind(proof).first()
+    const link = id => reply({url:`${entry.origin}/d/${id}`,node,nodeName:entry.name})
     if (prior) {
       check(prior.client===client && prior.node===node && prior.sha256===sha256 && prior.filename===filename &&
         prior.state!=='closed' && prior.deadline>now,409,'验证已使用')

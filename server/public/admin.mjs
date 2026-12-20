@@ -145,11 +145,13 @@ function settingsForm() {
       field('全局允许地区 · 逗号分隔，* 表示不限','regions',regions(values.regions),'text','required')+
       '<p>地区使用两位国家或地区代码，如 CN,JP。节点只能缩小范围。每个授权最多下载文件大小的 3 倍。</p>'
   } else if (page==='captcha') {
-    html = field('验证域名（不含协议或端口）','hostname',values.hostname)+
+    html = select('验证码优先级','captchaPriority',{
+      turnstile:'Turnstile 优先（默认）',hcaptcha:'hCaptcha 优先'
+    },values.captchaPriority[0])+field('验证域名（不含协议或端口）','hostname',values.hostname)+
       ['turnstile','hcaptcha'].map(method => `<h3>${method==='turnstile'?'Turnstile':'hCaptcha'}</h3>`+
         field('Site Key',method,values[method])+field('Secret Key',method+'Secret','','password',
           `autocomplete="new-password" placeholder="${state[method+'Set']?'已设置，留空保持不变':'尚未设置'}"`)).join('')+
-      '<p>密钥仅允许覆盖。清空 Site Key 可暂停对应服务；验证域名为空时不校验返回的主机名。</p>'
+      '<p>下载页默认使用优先级最高的已启用服务，并预加载所有已启用的验证码。密钥仅允许覆盖。清空 Site Key 可暂停对应服务；验证域名为空时不校验返回的主机名。</p>'
   } else {
     html = `<p>Worker 与 D1 已连接 · 配置版本 v${state.revision} · ${state.nodes.filter(row => row.online).length} 个节点有心跳</p>`+
       parameters(values,{timeout:'节点离线超时（秒）',...runtimeFields})+
@@ -236,6 +238,7 @@ function valuesOf(form,inherit=false) {
   for (const [key,value] of form) {
     if (inherit && !value.trim()) continue
     if (key==='regions') result[key]=parseRegions(value)
+    else if (key==='captchaPriority') result[key]=[value,...['turnstile','hcaptcha'].filter(method => method!==value)]
     else if (['proxy','listen','turnstile','hcaptcha','hostname'].includes(key)) result[key]=value.trim()
     else if (key in runtimeFields || key in policyFields || key==='timeout') result[key]=Number(value)
   }

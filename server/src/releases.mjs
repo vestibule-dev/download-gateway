@@ -68,7 +68,7 @@ export async function releaseRoute(request,env,page) {
   if (issue || pathname==='/api/releases') {
     if (issue && (!match?.sha256 || !version)) return json({error:'暂无可用镜像'},404)
     const mirror = gateway(env,config,request.cf?.country)
-    let catalog = {keys:{},available:{}}
+    let catalog = {keys:{},available:{},nodeNames:{}}
     if (allowNodes) {
       try {
         const selected = issue ? [match] : rows
@@ -80,7 +80,8 @@ export async function releaseRoute(request,env,page) {
     if (!issue) return json({product,name:entry.name,os,arch,version,mainland,rows,mirror:catalog})
     let input
     try {input = await request.json()} catch {return json({error:'无效 JSON'},400)}
-    if (!catalog.available[match.sha256]?.includes(input?.node)) return json({error:'该节点暂不可用'},403)
+    const nodes = catalog.available[match.sha256] ?? []
+    if (!input || !nodes.length || (input.node!=='' && !nodes.includes(input.node))) return json({error:'该节点暂不可用'},403)
     if (!Object.hasOwn(catalog.keys,input.method) || typeof input.token!=='string' || !input.token || input.token.length>8192) {
       return json({error:'请完成验证码'},400)
     }

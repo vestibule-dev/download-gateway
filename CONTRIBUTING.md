@@ -36,6 +36,9 @@ download-gateway/
 
 - **控制面与流量面分离**：Cloudflare Worker 只处理页面、目录、管理 API、验证码校验、授权签发与结算审计；安装包文件流量直接走独立 Go 节点。
 - **配置管理**：运行时配置全部存储在 D1（由 `/admin` 管理），`server/wrangler.example.toml` 仅保留绑定与触发器基础设施，不写入 `[vars]` 业务参数。
+- **下载选择**：`GET /api/releases` 的 `mirror.available` 继续按摘要返回节点编号数组，`mirror.nodeNames` 提供编号到公开名称的映射。`mirror.keys` 按 `captchaPriority` 设置排序，默认 `["turnstile","hcaptcha"]`，只包含完整配置的服务。`PATCH /api/admin/settings` 可在 `settings.captchaPriority` 中提交这两种服务的排列。
+- **随机分配**：`POST /api/public/issue` 的 `node` 传空字符串表示随机，传节点编号表示手动指定。随机仅从符合库存、在线状态、配置同步、产品与地区限制的候选节点中选择，Durable Object 内串行分配。同一验证码的并发请求及重试复用已有授权，不重复随机。响应保留 `node` 编号，并增加用于界面展示的 `nodeName`。
+- **验证码预加载**：`server/public/challenges.mjs` 并行加载所有已启用服务并各创建一个组件。切换节点或验证方式不会重新加载脚本或销毁组件，过期或错误会清除对应凭据，签发请求完成后重置已使用的验证方式。
 - **协议与持久化**：
   - Worker 使用 Durable Object 按来源 IP 串行签发授权；D1 通过 `revision` + `If-Match` 做乐观并发控制。
   - Go 节点使用纯 Go SQLite（`modernc.org/sqlite`，无 CGO），崩溃恢复时将未确认的预留窗口计入 `lost`，避免超额发放；结算落盘后重试至中心确认。

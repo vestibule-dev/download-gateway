@@ -36,6 +36,8 @@ wrangler deploy
 wrangler secret put RELEASE_ADMIN_TOKEN   # 输入至少 32 随机字节密钥
 ```
 
+已有部署升级本次下载页与验证码优先级功能，只需更新 Worker 代码和静态资源后运行 `wrangler deploy`，无需执行额外 SQL。新设置沿用现有 `gateway_config.settings` JSON 存储，旧配置自动采用 Turnstile 优先。
+
 为 Worker 绑定自定义 HTTPS 域名（如 `https://download.example.com`）。
 
 ### 2. 初始化管理后台
@@ -43,7 +45,7 @@ wrangler secret put RELEASE_ADMIN_TOKEN   # 输入至少 32 随机字节密钥
 访问 `https://download.example.com/admin`，使用 `RELEASE_ADMIN_TOKEN` 登录：
 
 1. 创建产品并填写公开 GitHub 仓库（`owner/repository`）。
-2. 在「验证码配置」填入 Turnstile 或 hCaptcha 的 Site Key / Secret Key 与验证域名。
+2. 在「验证码配置」填入 Turnstile 或 hCaptcha 的 Site Key / Secret Key 与验证域名，可同时启用两者。默认 Turnstile 优先，也可调整优先级。
 3. 在「下载策略」确认地域限制（默认 `CN`）、限频与海外跳转规则。
 4. 在「下载节点」创建节点（填写节点 HTTPS 源地址并勾选产品），下载生成的两行 `.env`。
 
@@ -150,6 +152,10 @@ sudo systemctl reload caddy
 ### 4. 导入版本并验证
 
 在后台「产品管理 → 读取 GitHub」确认并上架安装包资产，等待节点心跳同步完成后，访问 `https://download.example.com/download?product=<标识>` 测试下载。
+
+下载页优先展示加速下载，默认选择「随机节点」，由服务端在当前安装包可用且符合地区限制的节点中随机分配，也可按节点名称手动选择。完成验证码后获取专属下载链接。GitHub Releases 免验证原链保留在加速下载区域下方。海外自动跳转 GitHub 的策略保持不变，可在后台关闭。
+
+已启用的 Turnstile 与 hCaptcha 会并行加载脚本并预先创建验证组件，切换方式时保留各自尚未过期的验证状态。未配置的验证码不会加载。
 
 ## 详细文档（Wiki）
 

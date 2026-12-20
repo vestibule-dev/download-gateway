@@ -33,7 +33,7 @@ export async function unseal(token,secrets) {
 export const defaults = {
   listen:'127.0.0.1:8801',proxy:'127.0.0.1/32',concurrency:8,heartbeat:30,sync:60,record:1,
   regions:['CN'],timeout:90,redirect:true,ipLimit:true,minute:5,hour:20,day:50,ttl:900,
-  hostname:'',turnstile:'',hcaptcha:''
+  hostname:'',turnstile:'',hcaptcha:'',captchaPriority:['turnstile','hcaptcha']
 }
 export const nodeKeys = ['listen','proxy','concurrency','heartbeat','sync','record','regions']
 export const nodeName = /^[a-z][a-z0-9_-]{0,63}$/
@@ -60,6 +60,9 @@ export function validate(values,node=false) {
     if (Object.hasOwn(ranges,key)) {
       const [min,max] = ranges[key]
       ok = Number.isInteger(value) && value>=min && value<=max
+    } else if (key==='captchaPriority') {
+      ok = Array.isArray(value) && value.length===2 && new Set(value).size===2 &&
+        value.every(method => ['turnstile','hcaptcha'].includes(method))
     } else if (key==='regions') {
       ok = value===null || (Array.isArray(value) && value.length<=250 && value.every(code => matches(code,/^[A-Z]{2}$/)))
     } else if (key==='listen') {

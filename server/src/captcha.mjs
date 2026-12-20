@@ -1,14 +1,14 @@
 import { check } from './check.mjs'
 
 const providers = new Map([
-  ['hcaptcha','https://api.hcaptcha.com/siteverify'],
-  ['turnstile','https://challenges.cloudflare.com/turnstile/v0/siteverify']
+  ['turnstile','https://challenges.cloudflare.com/turnstile/v0/siteverify'],
+  ['hcaptcha','https://api.hcaptcha.com/siteverify']
 ])
 
 export function captcha(settings,secrets,request=fetch) {
   const keys = {}
   const verifying = new Map()
-  for (const method of providers.keys()) {
+  for (const method of settings.captchaPriority ?? providers.keys()) {
     if (secrets[method] && settings[method]) keys[method] = settings[method]
   }
   async function verify(method,token,ip,proof) {

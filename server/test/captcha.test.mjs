@@ -1,6 +1,20 @@
 import { captcha } from '../src/captcha.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { defaults,validate } from '../src/config.mjs'
+
+test('captcha priority defaults to Turnstile and follows the configured order',() => {
+  const settings = {...defaults,turnstile:'turnstile-key',hcaptcha:'hcaptcha-key'}
+  const secrets = {turnstile:'private',hcaptcha:'private'}
+  assert.deepEqual(Object.keys(captcha(settings,secrets).keys),['turnstile','hcaptcha'])
+  settings.captchaPriority = ['hcaptcha','turnstile']
+  assert.deepEqual(Object.keys(captcha(settings,secrets).keys),['hcaptcha','turnstile'])
+  assert.deepEqual(Object.keys(captcha(settings,{turnstile:'private'}).keys),['turnstile'])
+  assert.deepEqual(validate({captchaPriority:settings.captchaPriority}),{captchaPriority:['hcaptcha','turnstile']})
+  for (const captchaPriority of [null,'turnstile',[],['turnstile'],['turnstile','turnstile'],['unknown','turnstile']]) {
+    assert.throws(() => validate({captchaPriority}),{status:400})
+  }
+})
 
 test('missing keys disable verification',async () => {
   const service = captcha({turnstile:'public'},{})

@@ -111,7 +111,7 @@ jobs:
           mkdir -p "$worker/src" "$worker/public" "$worker/sql" "$worker/scripts"
           cp server/src/*.mjs "$worker/src/"
           cp server/public/admin.css server/public/admin.html server/public/admin.mjs \
-            server/public/download.mjs server/public/index.html server/public/platform.mjs "$worker/public/"
+            server/public/download.mjs server/public/index.html server/public/platform.mjs server/public/challenges.mjs "$worker/public/"
           cp server/sql/releases.sql server/sql/management.sql server/sql/verify.sql "$worker/sql/"
           cp server/scripts/maintenance.mjs "$worker/scripts/"
           cp server/wrangler.example.toml server/.dev.vars.example README.md "$worker/"

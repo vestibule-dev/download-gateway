@@ -64,7 +64,7 @@ try {
         New-Item -ItemType Directory -Path (Join-Path $worker $sub) -Force | Out-Null
     }
     Copy-Item -Path (Join-Path $repoRoot 'server/src/*.mjs') -Destination (Join-Path $worker 'src')
-    foreach ($asset in 'admin.css', 'admin.mjs', 'admin.html', 'index.html', 'download.mjs', 'platform.mjs') {
+    foreach ($asset in 'admin.css', 'admin.mjs', 'admin.html', 'index.html', 'download.mjs', 'platform.mjs', 'challenges.mjs') {
         Copy-Item -LiteralPath (Join-Path $repoRoot "server/public/$asset") -Destination (Join-Path $worker 'public')
     }
     foreach ($sql in 'releases.sql', 'management.sql', 'verify.sql') {

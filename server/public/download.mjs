@@ -1,9 +1,11 @@
 import { architectures, detect, systems, selectRelease } from './platform.mjs'
+import { preloadChallenges } from './challenges.mjs'
 
 const element = id => document.getElementById(id)
 const [os,arch,version,notice,github,mirror,node,provider,issue,result] =
   ['os','arch','version','notice','github','mirror','node','provider','issue','result'].map(element)
 const query = new URLSearchParams(location.search)
+let data, selection, challenges, busy=false, generation=0
 
 function options(field,values,labels,preferred) {
   const unique = [...new Set(values)]
@@ -16,38 +18,21 @@ function options(field,values,labels,preferred) {
   field.disabled = !unique.length
 }
 
-const scripts = {turnstile:'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
-  hcaptcha:'https://js.hcaptcha.com/1/api.js?render=explicit'}
-let selection, widget, token, generation=0
-async function challenge() {
-  const current = ++generation
-  widget?.remove()
-  widget = token = null
-  issue.disabled = true
+function updateChallenge(state) {
+  issue.disabled = busy || !selection || !challenges?.token(provider.value)
+  const status = element('challenge-status')
+  status.textContent = state.error || (state.loading ? '正在预加载验证服务…' :
+    state.token ? '验证已完成，可以获取加速下载链接。' : '请完成人机验证，即可获取加速下载链接。')
+  element('retry').hidden = !state.error
+}
+
+function changed() {
+  generation++
+  if (busy) for (const method of challenges.methods) challenges.reset(method)
+  busy = false
   result.replaceChildren()
-  if (mirror.hidden || !mirror.open) return
-  const method = provider.value
-  try {
-    if (!window[method]) {
-      await new Promise((resolve,reject) => {
-        const script = document.createElement('script')
-        script.src = scripts[method]
-        script.onload = resolve
-        script.onerror = reject
-        document.head.append(script)
-      })
-    }
-    if (current!==generation) return
-    const api = window[method]
-    const id = api.render(element('challenge'),{
-      sitekey:data.mirror.keys[method],
-      callback:value => { if (current===generation) {token=value;issue.disabled=false} },
-      'expired-callback':() => { if (current===generation) {token=null;issue.disabled=true} }
-    })
-    widget = {remove:() => api.remove(id)}
-  } catch {
-    if (current===generation) result.textContent = '验证加载失败。请切换验证方式，或直接从 GitHub 下载。'
-  }
+  issue.textContent = '验证并获取加速下载链接'
+  challenges?.activate(provider.value)
 }
 
 function render() {
@@ -57,23 +42,27 @@ function render() {
   github.hidden = !selection
   github.removeAttribute('href')
   mirror.hidden = true
+  element('unavailable').hidden = !selection
   asset.textContent = '请选定系统、架构和版本。'
   if (selection) {
     const name = new URL(selection.url).pathname.split('/').pop()
     try { asset.textContent = decodeURIComponent(name) } catch { asset.textContent = name }
     if (selection.sha256) {
       const checksum = document.createElement('small')
-      checksum.textContent = `SHA-256: ${selection.sha256}`
+      checksum.textContent = `SHA-256 ${selection.sha256}`
       asset.append(checksum)
     }
     github.href = selection.url
     const nodes = data.mirror?.available[selection.sha256] ?? []
     if (nodes.length && provider.length) {
-      options(node,nodes,{},nodes[0])
+      const preferred = nodes.includes(node.value) ? node.value : ''
+      options(node,['',...nodes],{'':'随机节点 · 自动分配',...data.mirror.nodeNames},preferred)
       mirror.hidden = false
+      element('unavailable').hidden = true
+      element('node-count').textContent = `${nodes.length} 个可用节点`
     }
   }
-  challenge()
+  changed()
 }
 
 function versions(preferred) {
@@ -88,12 +77,15 @@ function platforms(preferred,release) {
   versions(release)
 }
 
-let data
 async function start() {
   const response = await fetch(`/api/releases?${query}`)
   data = await response.json()
   if (!response.ok) throw Error(data.error)
-  element('product').textContent = `${data.name} 下载中心`
+  element('product').textContent = data.name
+  document.title = `${data.name} · 下载中心`
+  challenges = preloadChallenges(data.mirror?.keys ?? {},element('challenge'),updateChallenge)
+  const providers = challenges.methods
+  options(provider,providers,{turnstile:'Cloudflare Turnstile',hcaptcha:'hCaptcha'},providers[0])
   if (!data.rows.length) {notice.textContent='该产品暂未发布安装包。';return}
   let hints = {}
   try {
@@ -104,41 +96,52 @@ async function start() {
   const suggestedArch = query.get('arch') ?? device.arch ?? data.arch
   const suggested = selectRelease(data.rows,{os:suggestedOS,arch:suggestedArch,version:data.version})
   notice.textContent = suggested
-    ? `预选 ${systems[suggestedOS]} · ${architectures[suggestedArch]} · ${suggested.version}。请核对目标设备，所有选项均可更改。`
-    : '未能准确匹配目标设备或指定版本，请手动选择。'
-  const providers = Object.keys(data.mirror?.keys ?? {}).filter(key => Object.hasOwn(scripts,key))
-  options(provider,providers,{turnstile:'Turnstile',hcaptcha:'hCaptcha'},providers[0])
+    ? `已为你预选 ${systems[suggestedOS]} · ${architectures[suggestedArch]} · ${suggested.version}，也可手动更改。`
+    : '请选择目标设备的系统、架构与版本。'
   options(os,data.rows.map(row => row.os),systems,suggestedOS)
   platforms(suggestedArch,data.version)
-  if (data.mainland && !mirror.hidden) mirror.open = true
   element('selector').hidden = false
 }
 
 os.onchange = () => platforms()
 arch.onchange = () => versions()
 version.onchange = render
-mirror.ontoggle = provider.onchange = node.onchange = challenge
+provider.onchange = node.onchange = changed
+element('retry').onclick = () => challenges.reset(provider.value)
 issue.onclick = async () => {
-  if (!token || !selection) return
+  const method = provider.value
+  const token = challenges.token(method)
+  if (busy || !token || !selection) return
   const current = generation
   const {product,os,arch,version} = selection
+  busy = true
   issue.disabled = true
-  result.textContent = '正在验证…'
+  issue.textContent = '正在获取加速链接…'
+  result.textContent = '正在验证并分配下载节点，请稍候…'
   try {
     const response = await fetch(`/api/public/issue?${new URLSearchParams({product,os,arch,version})}`,{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node:node.value,method:provider.value,token})
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node:node.value,method,token})
     })
     const reply = await response.json()
     if (current!==generation) return
     if (!response.ok) throw Error(reply.error || '领取失败')
     const link = document.createElement('a')
     link.href = reply.url
-    link.textContent = `从 ${reply.node} 下载 ${version}`
-    result.replaceChildren(link)
+    link.className = 'download-link'
+    link.textContent = `立即下载 · ${reply.nodeName || data.mirror.nodeNames[reply.node] || '加速节点'}`
+    const note = document.createElement('small')
+    note.textContent = '链接已就绪，请点击下载。支持断点续传，请勿分享此链接。'
+    result.replaceChildren(link,note)
+    issue.textContent = '重新验证并获取链接'
   } catch (error) {
     if (current!==generation) return
-    challenge()
     result.textContent = error.message
+    issue.textContent = '验证并重新获取链接'
+  } finally {
+    if (current===generation) {
+      busy = false
+      challenges.reset(method)
+    }
   }
 }
 start().catch(error => {notice.textContent=`无法获取版本：${error.message}`})

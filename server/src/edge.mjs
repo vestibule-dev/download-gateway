@@ -62,6 +62,6 @@ async function route(request,env) {
     const response = await releaseRoute(request,env,page)
     if (response) return response
     if (url.pathname.startsWith('/api/')) return new Response(null,{status:404})
-    if (['/download.mjs','/platform.mjs'].includes(url.pathname)) return env.ASSETS.fetch(request)
+    if (['/download.mjs','/platform.mjs','/challenges.mjs'].includes(url.pathname)) return env.ASSETS.fetch(request)
     return new Response(null,{status:404})
 }
