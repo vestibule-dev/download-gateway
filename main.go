@@ -35,6 +35,7 @@ var serial atomic.Uint64
 var output = json.NewEncoder(os.Stdout)
 var root *os.Root
 var concurrency int
+var region regionPolicy
 var ipMu sync.Mutex
 var perIP = make(map[string]int)
 
@@ -80,6 +81,7 @@ func main() {
 		log.Fatal(err)
 	}
 	concurrency = setting("IP_CONCURRENCY")
+	region = configuredRegion()
 	idle := int64(setting("IDLE_MS"))
 	listener, err := net.Listen("tcp4", "127.0.0.1:"+os.Getenv("NODE_PORT"))
 	if err != nil {
@@ -112,6 +114,8 @@ func main() {
 			send(map[string]any{"op": "added", "id": link.ID})
 		case "drop":
 			links.Delete(msg.ID)
+		case "inspect":
+			go inspect(msg.ID)
 		case "ack":
 			if pending, ok := receipts.Load(msg.Seq); ok {
 				pending.(chan bool) <- msg.OK
@@ -122,6 +126,19 @@ func main() {
 			send(map[string]any{"op": "stats", "heap": mem.HeapAlloc, "sys": mem.Sys, "routines": runtime.NumGoroutine()})
 		}
 	}
+}
+
+func inspect(id string) {
+	var remaining int64
+	if value, ok := links.Load(id); ok {
+		link := value.(*Link)
+		link.Lock()
+		if !link.expired(time.Now().UnixMilli()) {
+			remaining = link.remaining()
+		}
+		link.Unlock()
+	}
+	send(map[string]any{"op": "remaining", "id": id, "remaining": remaining})
 }
 
 type meteredResponse struct {
@@ -165,6 +182,11 @@ func release(ip string) {
 func download(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "private, no-store")
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	client, allowed := region.client(request)
+	if !allowed {
+		writer.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if request.Method != "GET" && request.Method != "HEAD" {
 		writer.WriteHeader(405)
 		return
@@ -189,7 +211,7 @@ func download(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if concurrency > 0 && request.Method == "GET" {
-		ip, _, _ := net.SplitHostPort(request.RemoteAddr)
+		ip := client.String()
 		if !acquire(ip) {
 			writer.WriteHeader(429)
 			return

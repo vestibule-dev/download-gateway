@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>选择安装包</title>
+<style>
+:root{font:16px/1.6 system-ui,sans-serif;color:#132945;background:#f3f6fb;--blue:#2055ce}
+*{box-sizing:border-box}
+body{margin:0;padding:5vh 16px}
+main{margin:auto;max-width:710px}
+header{display:flex;align-items:center;gap:12px;margin:12px 0 24px;font-size:19px;font-weight:700}
+svg{width:42px;color:var(--blue)}
+section{padding:clamp(18px,4vw,38px);border:1px solid #dde4f1;background:#fff;border-radius:18px;box-shadow:0 12px 46px #14285609}
+h1{font-size:clamp(24px,5vw,32px);margin:0}
+p,small,summary{color:#546783}
+p{font-size:15px;margin:8px 0 20px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:16px;margin:20px 0}
+label{font-size:14px;font-weight:600}
+select,button,a{font:inherit;border-radius:9px;display:block;padding:12px;width:100%;cursor:pointer}
+select{color:inherit;font-weight:400;border:1px solid #cbd6e7;background:white;margin-top:6px}
+a,button{border:0;color:white;background:var(--blue);font-weight:600;text-decoration:none;text-align:center}
+a:hover,button:hover{background:#1946ae}
+button:disabled{opacity:.6;cursor:default}
+summary{cursor:pointer;font-size:14px;padding:10px 0}
+#asset{background:#f3f6fb;padding:16px;border-radius:10px;margin:20px 0;overflow-wrap:anywhere}
+#asset small{display:block}
+#mirror{border-top:1px solid #e1e8f0;margin-top:26px;padding-top:10px}
+#mirror summary{color:var(--blue);font-weight:600;font-size:16px}
+#challenge{overflow:auto;margin-bottom:12px}
+#result{margin-top:10px}
+footer{text-align:center;font-size:13px;color:#546783;margin:20px}
+[hidden]{display:none!important}
+</style>
+<main>
+  <header>
+    <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      <rect width="40" height="40" rx="11" fill="currentColor"/>
+      <path d="M20 9v15m-6-6 6 6 6-6M10 24v6h20v-6" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span id="product">下载中心</span>
+  </header>
+  <section>
+    <h1>选择安装包</h1>
+    <p id="notice" role="status">正在读取可用版本…</p>
+    <div id="selector" hidden>
+      <div class="fields">
+        <label>操作系统<select id="os"></select></label>
+        <label>处理器架构<select id="arch"></select></label>
+        <label>安装包版本<select id="version"></select></label>
+      </div>
+      <details><summary>如何确认处理器架构？</summary>
+        <p>Windows：设置 → 系统 → 系统信息，查看「系统类型」。macOS：在「关于本机」查看芯片，Apple 芯片选 ARM64，Intel 选 x64。Linux：运行 uname -m，x86_64 对应 x64，aarch64 对应 ARM64。</p>
+      </details>
+      <div id="asset" aria-live="polite"></div>
+      <a id="github" rel="noreferrer" hidden>从 GitHub Releases 下载 · 免验证</a>
+      <details id="mirror" hidden>
+        <summary>使用加速节点下载</summary>
+        <p>仅加速节点需要人机验证。链接可续传，累计传输上限为文件大小的 3 倍。</p>
+        <div class="fields">
+          <label>下载节点<select id="node"></select></label>
+          <label>人机验证<select id="provider"></select></label>
+        </div>
+        <div id="challenge"></div>
+        <button id="issue" disabled>领取节点链接</button>
+        <div role="status" id="result"></div>
+      </details>
+    </div>
+  </section>
+  <footer>无需登录 · 选择后再下载<br><a style="display:inline;padding:0;background:none;color:inherit;font-weight:400" href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a></footer>
+</main>
+<script type="module" src="/download.mjs"></script>
+</html>

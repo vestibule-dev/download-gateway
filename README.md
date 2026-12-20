@@ -1,8 +1,20 @@
 # 安装包下载与结算（本地模拟版）
 
+## 当前可搭建范围
+
+| 目标 | 当前状态 | 需要做什么 |
+|---|---|---|
+| 本机测试签发、下载与结算 | 可运行 | 安装 Go 和 Node.js、编译、复制 `.env.example`，放入测试文件。不需要 npm 安装、Cloudflare 账号或真实验证码密钥 |
+| GitHub Releases 免验证下载页 | 已有 Workers / Pages 入口和 D1 表结构，尚未在真实 Cloudflare 环境验收 | 配置 D1 绑定、仓库和发布凭证，部署后登记每个资产。仅填写本机 `.env` 不会创建云资源或导入历史 Release |
+| 公网独立下载节点、跨机签发和结算 | **尚未完成，不可直接上线** | 当前 Go 进程依赖本机 Node.js 管道与 SQLite。仓库只有 `MIRROR_SERVICE` 调用侧，缺少云端授权服务、独立节点注册、心跳、库存上报和跨机结算回传 |
+
+**独立下载页**：启动后打开 `/download?product=client`。默认中国大陆显示版本选择页，其余地区跳转 GitHub Releases。`OVERSEAS_REDIRECT` 和 `NODE_CN_ONLY` 分别控制页面跳转与节点准入，和 `IP_LIMIT` 无关。发布、Cloudflare 配置及节点地区规则见 [GitHub Releases 下载入口](RELEASES.md)。原有 `/` 仍是本地模拟账号调试页，不可公开。
+
 Node.js 24.23.0 模拟账号中心并管理每个节点的 SQLite WAL，Go 1.27.5 提供 HTTP 下载。默认两个节点 `east`、`west` 各有独立进程、端口和数据库，共用只读安装包目录。中心与节点通过父子进程管道传递授权、持久化确认和结算事件。没有接入真实账号，所有服务只绑定 127.0.0.1，不要反代到公网。
 
 ## 启动（Windows PowerShell）
+
+在仓库根目录运行，先确认 `go version` 和 `node -v` 可用。若刚安装 Go 但当前终端识别不到 `go`，重新打开终端。编译至少需要 Go 1.27.5，Node.js 建议使用已验证的 24.23.0。
 
 ```powershell
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
@@ -11,6 +23,8 @@ node center.mjs
 ```
 
 打开 http://127.0.0.1:8800/ 。首次启动创建 `packages` 和 `data`。把安装包放入 `packages` 顶层后刷新，选文件、节点以及验证方式，领取后手动点下载。文件版本按大小和修改时间（毫秒）识别，不要原地覆盖或保留时间戳替换同名版本。目录不要包含密钥或私人文件。退出用 Ctrl+C；重启请沿用原数据目录和节点名称。一个数据目录只运行一套服务。
+
+**首次验证**：可在另一个 PowerShell 窗口运行 `Copy-Item README.md packages/quickstart.txt`，刷新 `/` 后选 `alice` 和 `east`，领取链接并下载。`/download` 不会扫描 `packages`，没有登记发布记录时显示空列表是正常现象。默认 `LOCAL_COUNTRY=CN` 仅模拟本机访问，不需要下载 IP 库。若要测试真实来源判断，另行配置 `NODE_COUNTRY_DB`，详见地区策略。
 
 - `.env` 不纳入 Git。本机 `IP_LIMIT=false`，模板为 `true`；`IP_CONCURRENCY=0` 不限制并发，正值为单节点每 IP 的 GET 上限。进程环境变量优先于文件，改完需重启。开启签发限流后按真实连接 IP 合并所有节点和入口，在同一事务里检查滚动 60 秒 5 次、1 小时 20 次、24 小时 50 次。关闭时仍记录授权，重新开启后会计入窗口。
 - `INTERVAL_MS=1000` 控制进度检查及过期扫描，`IDLE_MS=900000` 为未开始和最后一次有效断开后的等待时间。到点即拒绝过期下载，释放预留需等待扫描和结算。无写出、HEAD、304 和无效 Range 不刷新时间。单请求只支持单段 Range；并发分段用多个请求。额度不足时在上限处截断响应，不把不完整文件标成成功。

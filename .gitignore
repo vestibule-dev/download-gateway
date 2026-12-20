@@ -4,3 +4,7 @@ packages/
 *.exe
 /gateway
 *.log
+.wrangler/
+.dev.vars
+wrangler.toml
+node_modules/

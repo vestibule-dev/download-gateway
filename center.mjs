@@ -5,6 +5,8 @@ import { resolve } from 'node:path'
 import { check, Ledger } from './ledger.mjs'
 import { Worker } from './worker.mjs'
 import { captcha } from './captcha.mjs'
+import { publicDownloads } from './local-releases.mjs'
+import { enabled } from './releases.mjs'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 const env = process.env
@@ -42,6 +44,7 @@ function catalog() {
 }
 
 async function issue(body,ip) {
+  check(!enabled(env.NODE_CN_ONLY) || env.LOCAL_COUNTRY==='CN',403,'加速节点仅向中国大陆提供服务')
   const {node,file,method,token} = body
   const meta = catalog().get(file)
   check(meta,404,'找不到安装包')
@@ -61,12 +64,13 @@ async function issue(body,ip) {
   check(worker?.online,503,'原节点不可用')
   if (grant.state === 'pending') await worker.deliver(grant)
   const url = `http://127.0.0.1:${worker.port}/d/${grant.id}`
-  const status = await fetch(url,{method:'HEAD',signal:AbortSignal.timeout(4000)})
-  check(status.ok,409,'链接暂不可用或正等待结算，请稍后重试')
-  return {url,node:grant.node,cap:grant.cap,remaining:Number(status.headers.get('x-remaining-bytes')),issued:grant.issued}
+  const remaining = await worker.remaining(grant.id)
+  check(remaining>0,409,'链接暂不可用或正等待结算，请稍后重试')
+  return {url,node:grant.node,cap:grant.cap,remaining,issued:grant.issued}
 }
 
 const page = readFileSync('index.html')
+const downloads = publicDownloads({db:ledger.db,packages:config.packages,keys,workers,issue})
 const server = createServer(async (req,res) => {
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Content-Type','application/json; charset=utf-8')
@@ -74,6 +78,7 @@ const server = createServer(async (req,res) => {
   try {
     check(['127.0.0.1','localhost'].some(host => req.headers.host === `${host}:${config.port}`),403,'非法访问地址')
     check(!req.headers.origin || req.headers.origin === `http://${req.headers.host}`,403,'来源不匹配')
+    if (await downloads(req,res)) return
     if (req.method === 'GET' && req.url === '/') {
       res.setHeader('Content-Type','text/html; charset=utf-8')
       return res.end(page)

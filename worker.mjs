@@ -28,6 +28,8 @@ export class Worker {
     const { packages, idle, interval, concurrency } = this.options
     this.child = spawn(resolve(process.platform === 'win32' ? 'gateway.exe' : 'gateway'), [], {
       env: { SystemRoot: process.env.SystemRoot, PACKAGES: packages, NODE_PORT: this.port,
+        NODE_CN_ONLY:process.env.NODE_CN_ONLY, NODE_COUNTRY_DB:process.env.NODE_COUNTRY_DB,
+        LOCAL_COUNTRY:process.env.LOCAL_COUNTRY, NODE_TRUSTED_PROXY:process.env.NODE_TRUSTED_PROXY,
         IP_CONCURRENCY: concurrency, IDLE_MS: idle, INTERVAL_MS: interval },
       stdio: ['pipe','pipe','inherit'], windowsHide: true
     })
@@ -53,6 +55,9 @@ export class Worker {
           this.waiting.get(message.id)?.resolve()
           this.waiting.delete(message.id)
           break
+        case 'remaining':
+          this.waiting.get(`inspect:${message.id}`)?.resolve(message.remaining)
+          break
         case 'save':
           if (!this.queue.length) setImmediate(() => this.flush())
           this.queue.push({ ...message, time: performance.now() })
@@ -64,6 +69,22 @@ export class Worker {
 
   send(message) {
     if (this.online) this.child.stdin.write(JSON.stringify(message)+'\n')
+  }
+
+  async remaining(id) {
+    check(this.online,503,'节点离线')
+    const key = `inspect:${id}`
+    if (this.waiting.has(key)) return this.waiting.get(key).promise
+    const pending = Promise.withResolvers()
+    this.waiting.set(key,pending)
+    const timer = setTimeout(() => pending.reject(new Error('额度查询超时')),4000)
+    this.send({op:'inspect',id})
+    try {
+      return await pending.promise
+    } finally {
+      clearTimeout(timer)
+      if (this.waiting.get(key)===pending) this.waiting.delete(key)
+    }
   }
 
   flush() {
