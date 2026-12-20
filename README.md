@@ -19,7 +19,7 @@ flowchart LR
 
 ## 快速上手
 
-从 [GitHub Releases](https://github.com/vestibule-dev/download-gateway/releases) 下载 `installer-gateway-worker.zip` 和对应平台的 `download-node-*.zip`（或直接使用仓库内的 `server/` 与 `node/`）。
+从 [GitHub Releases](https://github.com/vestibule-dev/installer-gateway/releases) 下载 `installer-gateway-worker.zip` 和对应平台的 `download-node-*.zip`（或直接使用仓库内的 `server/` 与 `node/`）。
 
 ### 1. 部署总服务器（Cloudflare Worker）
 
@@ -60,7 +60,7 @@ sudo apt update && sudo apt install caddy unzip wget -y
 ```sh
 sudo mkdir -p /opt/installer-gateway
 cd /opt/installer-gateway
-sudo wget -O download-node-linux-amd64.zip https://github.com/vestibule-dev/download-gateway/releases/latest/download/download-node-linux-amd64.zip
+sudo wget -O download-node-linux-amd64.zip https://github.com/vestibule-dev/installer-gateway/releases/latest/download/download-node-linux-amd64.zip
 sudo unzip download-node-linux-amd64.zip
 cd /opt/installer-gateway/download-node
 ```
@@ -155,12 +155,12 @@ sudo systemctl reload caddy
 
 完整配置、Nginx 方案、API、迁移升级与运维规范均已整理到项目 Wiki：
 
-- [文档首页](https://github.com/vestibule-dev/download-gateway/wiki)
-- [部署总服务器（Cloudflare Workers）](https://github.com/vestibule-dev/download-gateway/wiki/Deploy-Worker)
-- [部署下载服务器（Go 节点）](https://github.com/vestibule-dev/download-gateway/wiki/Deploy-Node)（含 DB-IP 地区库、Caddy / Nginx 配置、结算与运维规则）
-- [产品发布与管理接口](https://github.com/vestibule-dev/download-gateway/wiki/Publishing-and-API)（含 CI/CD 自动发布接口）
-- [备份、升级迁移与密钥轮换](https://github.com/vestibule-dev/download-gateway/wiki/Upgrade-and-Maintenance)
-- [上线前检查清单与安全提示](https://github.com/vestibule-dev/download-gateway/wiki/Launch-Checklist)
+- [文档首页](https://github.com/vestibule-dev/installer-gateway/wiki)
+- [部署总服务器（Cloudflare Workers）](https://github.com/vestibule-dev/installer-gateway/wiki/Deploy-Worker)
+- [部署下载服务器（Go 节点）](https://github.com/vestibule-dev/installer-gateway/wiki/Deploy-Node)（含 DB-IP 地区库、Caddy / Nginx 配置、结算与运维规则）
+- [产品发布与管理接口](https://github.com/vestibule-dev/installer-gateway/wiki/Publishing-and-API)（含 CI/CD 自动发布接口）
+- [备份、升级迁移与密钥轮换](https://github.com/vestibule-dev/installer-gateway/wiki/Upgrade-and-Maintenance)
+- [上线前检查清单与安全提示](https://github.com/vestibule-dev/installer-gateway/wiki/Launch-Checklist)
 
 ---
 
