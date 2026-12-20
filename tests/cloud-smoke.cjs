@@ -5,11 +5,14 @@ const { createHash } = require('node:crypto')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 
+const rootDir = path.resolve(__dirname,'..')
 const sha256 = createHash('sha256').update('package').digest('hex')
 const release = {product:'client',os:'windows',arch:'x64',version:'1.0.0',sha256,
   url:'https://github.com/owner/client/releases/download/v1/client.exe'}
-const script = buildSync({entryPoints:['edge.mjs'],write:false,format:'esm',bundle:true}).outputFiles[0].text
+const script = buildSync({entryPoints:[path.join(rootDir,'server/src/edge.mjs')],write:false,format:'esm',bundle:true}).outputFiles[0].text
 const runtime = new Miniflare({
   cf:{country:'CN'},workers:[{
     name:'center',modules:true,script,compatibilityDate:'2026-01-01',
@@ -20,7 +23,7 @@ const runtime = new Miniflare({
       const file = path==='/'?'index.html':path==='/admin'?'admin.html':path.slice(1)
       assert.ok(['admin.html','admin.mjs','admin.css','index.html','download.mjs','platform.mjs'].includes(file))
       const type = file.endsWith('mjs')?'text/javascript':file.endsWith('css')?'text/css':'text/html'
-      return new Response(readFileSync('public/'+file),{headers:{'Content-Type':type+';charset=utf-8'}})
+      return new Response(readFileSync(path.join(rootDir,'server/public',file)),{headers:{'Content-Type':type+';charset=utf-8'}})
     }},
     outboundService:async request => {
       if (request.url.startsWith('https://api.github.com/repos/')) {
@@ -95,7 +98,7 @@ async function browsers(origin) {
 async function run() {
   const db = await runtime.getD1Database('DB')
   for (const file of ['releases.sql','management.sql']) {
-    await db.exec(readFileSync(file,'utf8').replace(/\s+/g,' ').replaceAll(';',';\n').trim())
+    await db.exec(readFileSync(path.join(rootDir,'server/sql',file),'utf8').replace(/\s+/g,' ').replaceAll(';',';\n').trim())
   }
   const endpoint = (await runtime.ready).origin
   if (process.argv.includes('--browser')) return browsers(endpoint)
@@ -105,7 +108,7 @@ async function run() {
   let revision = 1
   const auth = {Authorization:'Bearer admin-test'}
   if (process.argv.includes('--migration')) {
-    const { importSQL,rotateSQL } = await import('./maintenance.mjs')
+    const { importSQL,rotateSQL } = await import(pathToFileURL(path.join(rootDir,'server/scripts/maintenance.mjs')).href)
     const instance = '9'.repeat(64)
     const secret = 'legacy-node-token'.repeat(3)
     const headers = {'X-Node-ID':'legacy','X-Node-Instance':instance,Authorization:`Bearer ${secret}`}
@@ -187,7 +190,7 @@ async function run() {
   assert.deepEqual((await japan.json()).mirror.available[tools.sha256],['third'])
   const downloads = ['east','west'].map(async node => {
     const child = spawn('go',['test','-count=1','-run','^TestCloudNode$','.'],{
-      windowsHide:true,stdio:'inherit',env:{...process.env,TEST_CENTER:endpoint,TEST_TOKEN:tokens[node],TEST_ID:node}
+      cwd:path.join(rootDir,'node'),windowsHide:true,stdio:'inherit',env:{...process.env,TEST_CENTER:endpoint,TEST_TOKEN:tokens[node],TEST_ID:node}
     })
     assert.equal((await once(child,'exit'))[0],0)
   })

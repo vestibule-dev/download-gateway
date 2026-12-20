@@ -1,4 +1,4 @@
-import { captcha } from './captcha.mjs'
+import { captcha } from '../src/captcha.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 

@@ -1,4 +1,4 @@
-import { architectures, systems, fromRequest, selectRelease } from './public/platform.mjs'
+import { architectures, systems, fromRequest, selectRelease } from '../public/platform.mjs'
 import { allows,readConfig } from './config.mjs'
 import { gateway } from './authorization.mjs'
 

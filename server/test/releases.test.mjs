@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
-import { importSQL,rotateSQL } from './maintenance.mjs'
-import { defaults,effective,hash,unseal,validate } from './config.mjs'
-import { validRelease } from './releases.mjs'
-import { detect,selectRelease } from './public/platform.mjs'
+import { importSQL,rotateSQL } from '../scripts/maintenance.mjs'
+import { defaults,effective,hash,unseal,validate } from '../src/config.mjs'
+import { validRelease } from '../src/releases.mjs'
+import { detect,selectRelease } from '../public/platform.mjs'
 
 test('device detection respects platform hints and ambiguous Macs',() => {
   assert.deepEqual(detect({ua:'Macintosh; Intel Mac OS X 10_15_7'}),{os:'macos',arch:null})
@@ -38,7 +38,7 @@ test('node restrictions can only narrow global settings, including empty interse
 test('non-destructive migration, legacy binding and administrator key rotation',async context => {
   const db = new DatabaseSync(':memory:')
   context.after(() => db.close())
-  const read = file => readFileSync(file,'utf8')
+  const read = file => readFileSync(new URL('../sql/'+file,import.meta.url),'utf8')
   const nodeKey = 'old-node-token-'.repeat(3)
   const adminKey = 'old-admin-token-'.repeat(3)
   const nextKey = 'new-admin-token-'.repeat(3)

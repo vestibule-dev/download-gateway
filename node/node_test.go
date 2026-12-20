@@ -164,7 +164,7 @@ func TestNodeSync(t *testing.T) {
 func TestCloudNode(t *testing.T) {
 	center := os.Getenv("TEST_CENTER")
 	if center == "" {
-		t.Skip("run cloud-smoke.cjs for local workerd integration")
+		t.Skip("run tests/cloud-smoke.cjs for local workerd integration")
 	}
 	dir := t.TempDir()
 	store, err := openNodeStore(filepath.Join(dir, "node.sqlite"), center+"/")

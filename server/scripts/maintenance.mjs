@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
-import { check } from './check.mjs'
+import { check } from '../src/check.mjs'
 import { defaults, effective, hash, isObject, matches, nodeName, productName, repositoryName,
-  seal, unseal, validate, validOrigin } from './config.mjs'
+  seal, unseal, validate, validOrigin } from '../src/config.mjs'
 
 function quote(value) {
   check(typeof value==='string' && !value.includes('\0'),400,'非法字符串')
