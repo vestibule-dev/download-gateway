@@ -49,23 +49,81 @@ wrangler secret put RELEASE_ADMIN_TOKEN   # 输入至少 32 随机字节密钥
 
 ### 3. 启动下载服务器（Go 节点）
 
-解压 `download-node-<平台>.zip` 到独立工作目录，用后台下载的两行 `.env` 覆盖模板：
-
-```dotenv
-CENTER_URL=https://download.example.com
-NODE_REGISTER_TOKEN=后台生成的节点专属密钥
-```
-
-若启用地区限制，确认 `data/country.csv.gz` 已存在（Release 包通常已附带）。Linux 下授权并启动：
+在节点服务器（以 Debian / Ubuntu 为例）上安装依赖：
 
 ```sh
-chmod 600 .env && chmod +x download-node
-./download-node
+sudo apt update && sudo apt install caddy unzip wget -y
 ```
 
-反向代理**推荐使用 Caddy**（自动 HTTPS，仅暴露 `/d/*` 并覆盖 `X-Real-IP`）：
+创建 `/opt/installer-gateway`，下载并解压 `download-node-<平台>.zip`（以下以 `linux-amd64` 为例，ARM64 服务器请将 `linux-amd64` 替换为 `linux-arm64`；Release 压缩包内会自带一层 `download-node/` 目录，解压后的实际目录为 `/opt/installer-gateway/download-node`）：
 
-```caddyfile
+```sh
+sudo mkdir -p /opt/installer-gateway
+cd /opt/installer-gateway
+sudo wget -O download-node-linux-amd64.zip https://github.com/vestibule-dev/download-gateway/releases/latest/download/download-node-linux-amd64.zip
+sudo unzip download-node-linux-amd64.zip
+cd /opt/installer-gateway/download-node
+```
+
+> 若服务器在国内直连 GitHub 较慢，可先在本地下载 `download-node-<平台>.zip` 上传到 `/opt/installer-gateway` 后再执行 `sudo unzip download-node-<平台>.zip`。
+
+用后台下载的两行 `.env` 覆盖 `/opt/installer-gateway/download-node/.env`（替换为你自己的总服务器域名与节点密钥）：
+
+```sh
+sudo tee /opt/installer-gateway/download-node/.env >/dev/null <<'EOF'
+CENTER_URL=https://download.example.com
+NODE_REGISTER_TOKEN=后台生成的节点专属密钥
+EOF
+```
+
+若启用地区限制，确认 `data/country.csv.gz` 已存在（Release 包通常已附带），并设置权限：
+
+```sh
+ls -la /opt/installer-gateway/download-node/data/
+sudo chmod 600 /opt/installer-gateway/download-node/.env
+sudo chmod +x /opt/installer-gateway/download-node/download-node
+```
+
+写入 systemd 服务文件 `/etc/systemd/system/download-node.service`：
+
+```sh
+sudo tee /etc/systemd/system/download-node.service >/dev/null <<'EOF'
+[Unit]
+Description=Installer Gateway Download Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/installer-gateway/download-node
+ExecStart=/opt/installer-gateway/download-node/download-node
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF
+```
+
+重载配置，启动服务并设置开机自启：
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now download-node
+sudo systemctl status download-node
+```
+
+如需查看运行日志：
+
+```sh
+sudo journalctl -u download-node -f
+```
+
+配置反向代理（**推荐使用 Caddy**，自动 HTTPS，仅暴露 `/d/*` 并覆盖 `X-Real-IP`；记得将 `dl-node.example.com` 替换为你的节点域名）：
+
+```sh
+sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
 dl-node.example.com {
     handle /d/* {
         reverse_proxy 127.0.0.1:8801 {
@@ -77,6 +135,9 @@ dl-node.example.com {
         respond 404
     }
 }
+EOF
+sudo systemctl enable --now caddy
+sudo systemctl reload caddy
 ```
 
 ### 4. 导入版本并验证
